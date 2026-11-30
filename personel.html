@@ -610,6 +610,7 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   });
 
+  var NO_REQUEST = 'İstek yok.';
   function sameMarks(a, b) { a = a || {}; b = b || {}; var ka = Object.keys(a), kb = Object.keys(b); return ka.length === kb.length && ka.every(function (k) { return a[k] === b[k]; }); }
   function isDirty() {
     if (!state.message) return !!$('mText').value.trim() || Object.keys(state.marks).length > 0;
@@ -630,7 +631,8 @@ document.addEventListener('DOMContentLoaded', function () {
   $('mSend').addEventListener('click', async function () {
     var body = $('mText').value;
     setMsg('mMsg', '');
-    if (!body.trim() && !Object.keys(state.marks).length) { setMsg('mMsg', 'Lütfen takvimde işaretleme yapın veya bir mesaj yazın.'); return; }
+    // Takvimde işaret ve mesaj yoksa da gönderilebilir/güncellenebilir: kayıt "İstek yok." olarak saklanır
+    if (!body.trim() && !Object.keys(state.marks).length) { body = NO_REQUEST; $('mText').value = body; updateStatus(); }
     var btn = $('mSend'); btn.disabled = true;
     try {
       var payload = { body: body, marks: state.marks };
