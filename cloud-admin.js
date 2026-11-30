@@ -1690,11 +1690,37 @@
       var mt = C.marksText(r.marks), b = msgBody(r).trim();
       return mt && b ? 'Takvim: ' + mt + '\n' + b : (mt ? 'Takvim: ' + mt : b);
     };
+    // Alt satır: istenen gün sayısı (hafta içi / hafta sonu; istenmeyen ve izinli sayılmaz) +
+    // 2. Asistanlar'da bu kişi için girilen nöbet sayıları (yer bazında)
+    var appDocs = (typeof docs !== 'undefined' && Array.isArray(docs)) ? docs : [];
+    var wOf = {}; ((typeof dates !== 'undefined' && Array.isArray(dates)) ? dates : []).forEach(function (x) { wOf[x.str] = !!x.isW; });
+    var places = (typeof activePlaces !== 'undefined' && Array.isArray(activePlaces)) ? activePlaces.slice() : [];
+    if (typeof refakatciMode !== 'undefined' && refakatciMode) places.push('Refakatçi');
+    var isWeekend = function (ds) { if (Object.prototype.hasOwnProperty.call(wOf, ds)) return wOf[ds]; var g = new Date(ds + 'T00:00:00').getDay(); return g === 0 || g === 6; };
+    var statsOf = function (r) {
+      var parts = [];
+      if (r.message_id) {
+        var wd = 0, we = 0;
+        Object.keys(r.marks || {}).forEach(function (ds) { if (r.marks[ds] === 'wanted') { if (isWeekend(ds)) we++; else wd++; } });
+        parts.push('İstenen gün: ' + wd + ' hafta içi, ' + we + ' hafta sonu');
+      }
+      var d = appDocs.find(function (x) { return x && lc(x.name) === lc(r.full_name); });
+      if (d && d.targets) {
+        var q = places.filter(function (pl) { return (d.allowed || []).indexOf(pl) >= 0; }).map(function (pl) {
+          var t = d.targets[pl] || {}, w = +t.w || 0, e = +t.e || 0;
+          if (!w && !e) return '';
+          return pl + ' ' + [w ? w + ' hafta içi' : '', e ? e + ' hafta sonu' : ''].filter(Boolean).join(', ');
+        }).filter(Boolean);
+        if (q.length) parts.push('Girilen nöbet: ' + q.join('; '));
+      }
+      return parts.join(' · ');
+    };
+    var cellHtml = function (r) { var st = statsOf(r); return esc(msgOf(r)).split('\n').join('<br>') + (st ? '<div class="s">' + esc(st) + '</div>' : ''); };
     var fname = (p.title + ' - Asistan İstekleri').replace(/[\\/:*?"<>|]+/g, ' ').trim();
     var tableHtml = function (forWord) {
       return '<table' + (forWord ? ' width="100%" border="1" cellspacing="0" cellpadding="3"' : '') + '><colgroup><col style="width:6%"><col style="width:23%"><col style="width:71%"></colgroup>' +
         '<thead><tr><th class="n">No</th><th>Ad Soyad</th><th>İstek Mesajı</th></tr></thead><tbody>' +
-        rows.map(function (r, i) { return '<tr><td class="n">' + (i + 1) + '</td><td>' + esc(r.full_name) + '</td><td class="m">' + esc(msgOf(r)).replace(/\r?\n/g, '<br>') + '</td></tr>'; }).join('') +
+        rows.map(function (r, i) { return '<tr><td class="n">' + (i + 1) + '</td><td>' + esc(r.full_name) + '</td><td class="m">' + cellHtml(r) + '</td></tr>'; }).join('') +
         '</tbody></table>';
     };
     var css = 'body{font-family:Arial,Helvetica,sans-serif;margin:0;color:#000}' +
@@ -1702,7 +1728,8 @@
       'table{width:calc(100% - 1mm);table-layout:fixed;border-collapse:collapse;font-size:8.5pt}' +
       'thead{display:table-header-group}tr{page-break-inside:avoid}' +
       'th,td{border:0.3mm solid #999;padding:0.6mm 1.5mm;text-align:left;vertical-align:top;overflow-wrap:anywhere;word-wrap:break-word;line-height:1.25}' +
-      'th{background:#eee}th.n,td.n{text-align:center;padding-left:0.5mm;padding-right:0.5mm}';
+      'th{background:#eee}th.n,td.n{text-align:center;padding-left:0.5mm;padding-right:0.5mm}' +
+      '.s{font-size:7.5pt;font-style:italic;color:#333;margin-top:0.5mm}';
     if (kind === 'print') {
       var w = window.open('', '_blank', 'noopener=no'); if (!w) return;
       w.document.write('<html><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>@page{size:A4 portrait;margin:10mm}' + css + '</style></head><body><h1>' + esc(title) + '</h1>' + tableHtml(false) + '</body></html>');
@@ -1713,7 +1740,7 @@
       var doc = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">' +
         '<head><meta charset="utf-8"><title>' + esc(title) + '</title><style>@page WordSection1{size:21cm 29.7cm;margin:1cm}div.WordSection1{page:WordSection1}' +
         'body{font-family:Arial;font-size:8.5pt}h1{font-size:11pt;margin:0 0 4pt}table{border-collapse:collapse;width:100%;table-layout:fixed}' +
-        'th,td{border:0.5pt solid #999;padding:1pt 3pt;vertical-align:top;font-size:8.5pt;mso-line-height-rule:exactly;line-height:10pt}th{background:#eee}th.n,td.n{text-align:center}tr{page-break-inside:avoid}</style></head>' +
+        'th,td{border:0.5pt solid #999;padding:1pt 3pt;vertical-align:top;font-size:8.5pt;mso-line-height-rule:exactly;line-height:10pt}th{background:#eee}th.n,td.n{text-align:center}tr{page-break-inside:avoid}.s{font-size:7.5pt;font-style:italic;color:#333;margin-top:1pt}</style></head>' +
         '<body><div class="WordSection1"><h1>' + esc(title) + '</h1>' + tableHtml(true) + '</div></body></html>';
       var blob = new Blob(['﻿', doc], { type: 'application/msword' });
       var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname + '.doc';
@@ -1723,7 +1750,11 @@
     if (kind === 'pdf') {
       if (!window.pdfMake) { alertBox('PDF', 'PDF kütüphanesi yüklenemedi; internet bağlantınızı kontrol edin.'); return; }
       var body = [[{ text: 'No', bold: true, fillColor: '#eeeeee', alignment: 'center' }, { text: 'Ad Soyad', bold: true, fillColor: '#eeeeee' }, { text: 'İstek Mesajı', bold: true, fillColor: '#eeeeee' }]]
-        .concat(rows.map(function (r, i) { return [{ text: String(i + 1), alignment: 'center' }, r.full_name, msgOf(r)]; }));
+        .concat(rows.map(function (r, i) {
+          var st = statsOf(r);
+          return [{ text: String(i + 1), alignment: 'center' }, r.full_name,
+            st ? { stack: [msgOf(r), { text: st, fontSize: 7, italics: true, color: '#333333', margin: [0, 1, 0, 0] }] } : msgOf(r)];
+        }));
       window.pdfMake.createPdf({
         pageSize: 'A4', pageMargins: [28, 28, 28, 28],
         content: [
