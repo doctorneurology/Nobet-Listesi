@@ -1339,7 +1339,9 @@
   function renderMessages() {
     var M = S.msg, p = M.periods.find(function (x) { return x.id === M.periodId; });
     var openPs = M.periods.filter(function (x) { return x.is_open; }), closedPs = M.periods.filter(function (x) { return !x.is_open; });
-    if (p && !p.is_open) M.showOld = true; // eski dönem görüntüleniyorsa kutusu açık kalsın
+    M.oldSel = M.oldSel || {};
+    Object.keys(M.oldSel).forEach(function (id) { if (!closedPs.some(function (x) { return x.id === id; })) delete M.oldSel[id]; });
+    var nSel = Object.keys(M.oldSel).length;
     // 1) Dönem: açık dönem seçici + Yeni Dönem Aç + Eski Dönem Mesajları; seçili dönem kartı (Düzenle / Kapat-Aç / Sil)
     var h = '<div class="nc-toolbar">' +
       (openPs.length > 1 || (openPs.length && p && !p.is_open) ? '<select class="nc-input nc-select" title="Açık dönem seçin" onchange="NobetCloud.msgPeriod(this.value)">' +
@@ -1350,9 +1352,14 @@
       (closedPs.length ? '<button class="btn btn-ghost nc-ghost" onclick="NobetCloud.toggleOldPeriods()"><i class="fas fa-archive"></i> Eski Dönem Mesajları (' + closedPs.length + ') <i class="fas ' + (M.showOld ? 'fa-chevron-up' : 'fa-chevron-down') + '"></i></button>' : '') +
       '</div>';
     if (M.showOld && closedPs.length) {
-      h += '<div class="nc-oldbox"><div class="nc-oldtitle"><i class="fas fa-archive"></i> Eski Dönem Mesajları <span class="nc-muted">— kapanan dönemlerin istekleri burada saklanır; personel ekranında görünmez</span></div><div class="nc-oldlist">' +
+      h += '<div class="nc-oldbox"><div class="nc-oldtitle"><i class="fas fa-archive"></i> Eski Dönem Mesajları <span class="nc-muted">— kapanan dönemlerin istekleri burada saklanır; personel ekranında görünmez</span></div>' +
+        '<div class="nc-oldbar"><label class="nc-check"><input type="checkbox" ' + (nSel && nSel === closedPs.length ? 'checked' : '') + ' onchange="NobetCloud.oldSelAll(this.checked)"> Tümünü seç</label>' +
+        '<button class="btn btn-danger nc-oldsel-del" ' + (nSel ? '' : 'disabled') + ' onclick="NobetCloud.deleteOldPeriods()"><i class="fas fa-trash"></i> Seçilenleri Sil (' + nSel + ')</button></div>' +
+        '<div class="nc-oldlist">' +
         closedPs.map(function (x) {
-          return '<button class="nc-oldp' + (x.id === M.periodId ? ' active' : '') + '" onclick="NobetCloud.msgPeriod(\'' + x.id + '\')"><b>' + esc(x.title) + '</b><span>' + C.fmtDate(x.start_date) + ' – ' + C.fmtDate(x.end_date) + '</span></button>';
+          return '<div class="nc-oldwrap' + (M.oldSel[x.id] ? ' sel' : '') + '"><input type="checkbox" title="Silmek için seç" ' + (M.oldSel[x.id] ? 'checked' : '') + ' onchange="NobetCloud.oldSel(\'' + x.id + '\',this.checked)">' +
+            '<button class="nc-oldp' + (x.id === M.periodId ? ' active' : '') + '" onclick="NobetCloud.msgPeriod(\'' + x.id + '\')"><b>' + esc(x.title) + '</b><span>' + C.fmtDate(x.start_date) + ' – ' + C.fmtDate(x.end_date) + '</span></button>' +
+            '<button class="nc-olddel" title="Bu dönemi ve mesajlarını sil" onclick="NobetCloud.deleteOldPeriods(\'' + x.id + '\')"><i class="fas fa-trash"></i></button></div>';
         }).join('') + '</div></div>';
     }
     if (!p) { $('ncMsgBody').innerHTML = h + '<div class="nc-empty">Personelin istek gönderebilmesi için "Yeni Dönem Aç" ile bir nöbet dönemi oluşturun.</div>'; return; }
@@ -1382,6 +1389,29 @@
     renderMessageList();
   }
 
+  // Eski (kapalı) dönemleri tek tek veya toplu siler; dönemin tüm personel istekleri de silinir
+  function deleteOldPeriods(oneId) {
+    var M = S.msg;
+    var ids = oneId ? [oneId] : Object.keys(M.oldSel || {});
+    var list = M.periods.filter(function (x) { return ids.indexOf(x.id) >= 0 && !x.is_open; });
+    if (!list.length) return;
+    var names = list.map(function (x) { return '• ' + x.title; }).join('\n');
+    confirmBox(list.length > 1 ? 'Eski Dönemleri Sil' : 'Eski Dönemi Sil',
+      (list.length > 1 ? list.length + ' dönem ve bu dönemlere' : 'Bu dönem ve bu döneme') + ' ait tüm personel istekleri (mesaj ve takvim işaretleri) KALICI olarak silinecek. Bu işlem geri alınamaz.\n\n' + names +
+      '\n\n(4. İstekler takvimine önceden aktarılmış işaretler etkilenmez.) Devam edilsin mi?', async function () {
+      var c = C.getClient(), ok = 0, msgs = 0, fail = [];
+      for (var i = 0; i < list.length; i++) {
+        var r = await c.rpc('admin_delete_period', { p_period: list[i].id });
+        if (r.error) fail.push(list[i].title + ': ' + C.friendlyError(r.error)); else { ok++; msgs += (r.data || 0); }
+        delete (M.oldSel || {})[list[i].id];
+        if (list[i].id === M.periodId) M.periodId = null;
+      }
+      S.quickPeriods = null;
+      if (ok) toast(ok + ' dönem ve ' + msgs + ' istek silindi', 'ok');
+      if (fail.length) alertBox('Bazı dönemler silinemedi', fail.join('\n'));
+      loadPeriods();
+    });
+  }
   function deletePeriod() {
     var p = S.msg.periods.find(function (x) { return x.id === S.msg.periodId; }); if (!p) return;
     var n = S.msg.rows.filter(function (r) { return r.message_id; }).length;
@@ -1827,6 +1857,9 @@
       '.nc-imp-sec{border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin:10px 0;background:#fff}.nc-imp-sec h4{margin:0 0 6px;font-size:.88rem}.nc-imp-sec ul{margin:0;padding-left:18px;font-size:.82rem;color:#334155}.nc-imp-sec li{margin:3px 0}',
       '.nc-tie{border-top:1px dashed #e2e8f0;padding:8px 0;font-size:.84rem}.nc-tie:first-of-type{border-top:none}.nc-tie-opts{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.nc-tie-opts label{display:inline-flex;align-items:center;gap:5px;border:1px solid #cbd5e1;border-radius:8px;padding:5px 9px;cursor:pointer;background:#f8fafc}.nc-tie-opts label.on{background:#0f172a;color:#fff;border-color:#0f172a}',
       '.nc-oldbox{border:1px solid #e2e8f0;background:#f8fafc;border-radius:12px;padding:10px;margin:0 0 12px}.nc-oldtitle{font-weight:800;font-size:.85rem;color:#334155;margin-bottom:8px}.nc-oldtitle .nc-muted{font-weight:500}',
+      '.nc-oldbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px}.nc-oldsel-del{padding:6px 12px;font-size:.8rem}.nc-oldsel-del:disabled{opacity:.45;cursor:not-allowed}',
+      '.nc-oldwrap{display:flex;align-items:stretch;gap:4px;border:1px solid transparent;border-radius:12px;padding:2px}.nc-oldwrap.sel{border-color:#fca5a5;background:#fef2f2}.nc-oldwrap>input{align-self:center;margin:0 2px;width:16px;height:16px;cursor:pointer}',
+      '.nc-olddel{border:1px solid #fecaca;background:#fff;color:#dc2626;border-radius:10px;padding:0 9px;cursor:pointer}.nc-olddel:hover{background:#fee2e2}',
       '.nc-oldlist{display:flex;flex-wrap:wrap;gap:6px}.nc-oldp{display:flex;flex-direction:column;align-items:flex-start;gap:1px;background:#fff;border:1px solid #cbd5e1;border-radius:10px;padding:6px 11px;cursor:pointer;font-size:.8rem;color:#334155;text-align:left;max-width:100%}.nc-oldp span{font-size:.72rem;color:#64748b}.nc-oldp:hover{border-color:#64748b}.nc-oldp.active{background:#334155;border-color:#334155;color:#fff}.nc-oldp.active span{color:#cbd5e1}',
       '.nc-ptoggle{border:none;border-radius:8px;padding:7px 14px;font-weight:700;font-size:.85rem;color:#fff;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}.nc-ptoggle.close{background:#d97706}.nc-ptoggle.open{background:#16a34a}.nc-ptoggle:hover{filter:brightness(.95)}',
       '.nc-name{font-weight:600;color:#0f172a;display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}.nc-name small{font-weight:400;color:#64748b;font-size:.75rem}',
@@ -1930,7 +1963,16 @@
       else copyFallback(url);
     },
     toggleMsgList: function () { S.msg.showList = !S.msg.showList; renderMessages(); },
-    toggleOldPeriods: function () { S.msg.showOld = !S.msg.showOld; renderMessages(); },
+    toggleOldPeriods: function () {
+      var M = S.msg; M.showOld = !M.showOld;
+      // Kutu kapatılırken eski bir dönem görüntüleniyorsa açık döneme dönülür
+      var cur = M.periods.find(function (x) { return x.id === M.periodId; }), openP = M.periods.find(function (x) { return x.is_open; });
+      if (!M.showOld && cur && !cur.is_open && openP) { M.periodId = openP.id; loadMessages(); return; }
+      renderMessages();
+    },
+    oldSel: function (id, on) { S.msg.oldSel = S.msg.oldSel || {}; if (on) S.msg.oldSel[id] = true; else delete S.msg.oldSel[id]; renderMessages(); },
+    oldSelAll: function (on) { var M = S.msg; M.oldSel = {}; if (on) M.periods.forEach(function (x) { if (!x.is_open) M.oldSel[x.id] = true; }); renderMessages(); },
+    deleteOldPeriods: deleteOldPeriods,
     msgFilter: function (v) { S.msg.filter = v; renderMessages(); },
     msgExport: msgExport,
     msgSort: function (v) { S.msg.sort = v; renderMessageList(); },
