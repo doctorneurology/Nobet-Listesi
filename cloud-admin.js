@@ -1967,7 +1967,24 @@
     var wOf = {}; ((typeof dates !== 'undefined' && Array.isArray(dates)) ? dates : []).forEach(function (x) { wOf[x.str] = !!x.isW; });
     var places = (typeof activePlaces !== 'undefined' && Array.isArray(activePlaces)) ? activePlaces.slice() : [];
     if (typeof refakatciMode !== 'undefined' && refakatciMode) places.push('Refakatçi');
-    var isWeekend = function (ds) { if (Object.prototype.hasOwnProperty.call(wOf, ds)) return wOf[ds]; var g = new Date(ds + 'T00:00:00').getDay(); return g === 0 || g === 6; };
+    // Hafta sonu: uygulamanın kendi hesabı (cumartesi/pazar veya 1. Ayarlar'daki tatil listesi; resmî tatil oradan
+    // kaldırıldıysa hafta içi). Uygulama döneminin dışındaki günlerde aynı kural tatil listesi ve resmî tatillerle uygulanır.
+    /* global holidays, isDefaultTurkeyHoliday */
+    var isWeekend = function (ds) {
+      if (Object.prototype.hasOwnProperty.call(wOf, ds)) return wOf[ds];
+      var g = new Date(ds + 'T00:00:00').getDay(); if (g === 0 || g === 6) return true;
+      try { if (typeof holidays !== 'undefined' && holidays && holidays.has(ds)) return true; } catch (e) {}
+      try { if (typeof isDefaultTurkeyHoliday === 'function' && isDefaultTurkeyHoliday(ds)) return true; } catch (e) {}
+      return false;
+    };
+    // İstenen günler tek tek, hafta içi/sonu kısaltmasıyla: "3 Mart H.İ, 6 Mart H.S"
+    var wantedText = function (marks) {
+      var ds = Object.keys(marks).filter(function (k) { return marks[k] === 'wanted'; }).sort();
+      if (!ds.length) return '';
+      return 'İstenen: ' + ds.map(function (k) {
+        return parseInt(k.slice(8, 10), 10) + ' ' + C.TR_MONTHS[parseInt(k.slice(5, 7), 10) - 1] + ' ' + (isWeekend(k) ? 'H.S' : 'H.İ');
+      }).join(', ');
+    };
     var cloudDuty = {};
     var cp = (S.defs && S.defs.duty_targets && S.defs.duty_targets.people) || {};
     Object.keys(cp).forEach(function (n) { cloudDuty[lc(n)] = cp[n]; });
@@ -1981,7 +1998,7 @@
         var marks = r.marks || {}, cal = [];
         TYPES.forEach(function (ty) {
           var sub = {}; Object.keys(marks).forEach(function (ds) { if (marks[ds] === ty[0]) sub[ds] = ty[0]; });
-          var txt = C.marksText(sub); if (!txt) return;
+          var txt = ty[0] === 'wanted' ? wantedText(sub) : C.marksText(sub); if (!txt) return;
           if (cal.length) cal.push(sep());
           cal.push({ t: txt, c: COL[ty[0]] });
         });
