@@ -11,9 +11,9 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <!-- Supabase (merkezi tanımlar + Asistan İstek Mesajları). Bağlantı yoksa uygulama yerel kayıtlarla çalışmaya devam eder. -->
     <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-    <script defer src="config.js?v=20261130h"></script>
-    <script defer src="cloud-core.js?v=20261130h"></script>
-    <script defer src="cloud-admin.js?v=20261130h"></script>
+    <script defer src="config.js?v=20261130i"></script>
+    <script defer src="cloud-core.js?v=20261130i"></script>
+    <script defer src="cloud-admin.js?v=20261130i"></script>
 
     <style>
 /* Becayiş Tablosunda Tarih Sütununu Genişletme */
@@ -8054,22 +8054,43 @@ async function pdfToDocxTableXml(arrayBuffer) {
                 last.w = it.x + it.w - last.x;
             } else items.push(Object.assign({}, it));
         });
-        const tarih = items.find(it => it.s.trim().toLocaleLowerCase('tr-TR') === 'tarih');
-        if (!tarih) continue;                                   // tablo olmayan sayfa
-        const tol = tarih.h * 0.6;
-        const cols = items.filter(it => Math.abs(it.y - tarih.y) <= tol).sort((a, b) => a.x - b.x)
-            .map(it => ({ text: it.s.trim(), cx: it.x + it.w / 2 }));
-        if (cols.length < 2) continue;
+        // Tarih sütunu: tarih metinlerinin ortak sol hizası (programın PDF'i ya da Word çıktısının PDF'e dönüştürülmüş hâli)
+        const allDates = items.filter(it => dateRe.test(it.s.trim()));
+        if (allDates.length < 2) continue;                       // tablo olmayan sayfa
+        const xs = allDates.map(d => d.x).sort((a, b) => a - b), dateX = xs[Math.floor(xs.length / 2)];
+        const dateCol = allDates.filter(d => Math.abs(d.x - dateX) < 15);
+        const firstDateY = Math.max.apply(null, dateCol.map(d => d.y));
+        const dMinX = Math.min.apply(null, dateCol.map(d => d.x)), dMaxX = Math.max.apply(null, dateCol.map(d => d.x + d.w));
+        // Başlık: tarih sütununun üstündeki, içinde "tarih" geçen ilk metin ("Tarih", "NÖBET TARİHİ")
+        const anchor = items.filter(it => it.y > firstDateY && it.s.toLocaleLowerCase('tr-TR').includes('tarih') &&
+            it.x < dMaxX + 25 && it.x + it.w > dMinX - 25).sort((a, b) => a.y - b.y)[0];
+        if (!anchor) continue;
+        const tol = anchor.h * 0.6, hBottom = firstDateY + anchor.h * 0.8, hTop = anchor.y + anchor.h * 1.2;
+        // Başlık hücreleri birden çok satır olabilir ("NÖBETÇİ ASİSTANLAR" / "(YOĞUN BAKIM)"): yatayda örtüşenler birleştirilir
+        const clusters = [];
+        items.filter(it => it.y > hBottom && it.y <= hTop).sort((a, b) => a.x - b.x).forEach(it => {
+            const c = clusters.find(k => it.x < k.x1 + 4 && it.x + it.w > k.x0 - 4);
+            if (c) { c.items.push(it); c.x0 = Math.min(c.x0, it.x); c.x1 = Math.max(c.x1, it.x + it.w); }
+            else clusters.push({ x0: it.x, x1: it.x + it.w, items: [it] });
+        });
+        const cols = clusters.map(k => ({ text: pdfJoinCellLines(k.items), cx: (k.x0 + k.x1) / 2, hasAnchor: k.items.indexOf(anchor) >= 0 }))
+            .sort((a, b) => a.cx - b.cx);
+        const di0 = cols.findIndex(c => c.hasAnchor);
+        if (cols.length < 2 || di0 < 0) continue;
+        if (di0 > 0) cols.splice(0, di0);                           // tarih sütununun solunda kalanlar tablo dışı
         if (!header) header = cols.map(c => c.text);
         const colOf = it => {
             const cx = it.x + it.w / 2; let best = 0, bd = Infinity;
             cols.forEach((c, i) => { const d = Math.abs(c.cx - cx); if (d < bd) { bd = d; best = i; } });
             return best;
         };
-        const body = items.filter(it => it.y < tarih.y - tol);
-        const dateItems = body.filter(it => dateRe.test(it.s.trim()) && colOf(it) === 0).sort((a, b) => b.y - a.y);
+        const body = items.filter(it => it.y <= hBottom);
+        const dateItems = dateCol.filter(it => it.y <= hBottom).sort((a, b) => b.y - a.y);
+        // Satır yüksekliği (son satırın altındaki imza vb. metinler tabloya katılmasın)
+        const gaps = dateItems.slice(1).map((d, k) => dateItems[k].y - d.y).sort((a, b) => a - b);
+        const rowH = gaps.length ? gaps[Math.floor(gaps.length / 2)] : anchor.h * 3;
         dateItems.forEach((di, k) => {
-            const top = di.y + tol, bottom = k + 1 < dateItems.length ? dateItems[k + 1].y + tol : -Infinity;
+            const top = di.y + tol, bottom = k + 1 < dateItems.length ? dateItems[k + 1].y + tol : di.y - rowH * 1.6 + tol;
             const cells = cols.map(() => []);
             body.forEach(it => {
                 if (it === di || it.y > top || it.y <= bottom) return;
@@ -8147,7 +8168,39 @@ function readDocxFileContent(file) {
     reader.readAsArrayBuffer(file);
 }
 
+// Yüklenen listedeki adı, 2. Asistanlar listesindeki en yakın adla eşleştirir (en fazla 2 harf farkı, tek aday varsa)
+function findDocByNameLoose(rawName) {
+    const norm = s => String(s || '').toLocaleLowerCase('tr-TR').replace(/[^a-zçğıöşüâîû]/g, '');
+    const target = norm(rawName);
+    if (target.length < 5) return null;
+    const lev = (a, b) => {
+        const prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+        for (let i = 1; i <= a.length; i++) {
+            let diag = prev[0]; prev[0] = i;
+            for (let j = 1; j <= b.length; j++) {
+                const tmp = prev[j];
+                prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
+                diag = tmp;
+            }
+        }
+        return prev[b.length];
+    };
+    let best = null, bd = Infinity, tie = false;
+    (Array.isArray(docs) ? docs : []).forEach(d => {
+        const v = lev(norm(d.name), target);
+        if (v < bd) { bd = v; best = d; tie = false; } else if (v === bd) tie = true;
+    });
+    return (best && !tie && bd <= 2 && bd <= Math.floor(target.length / 5)) ? best : null;
+}
+function showImportNameNotes() {
+    const notes = window.__importNameNotes; window.__importNameNotes = null;
+    if (!notes || !Object.keys(notes).length) return;
+    const lines = Object.keys(notes).map(k => '• ' + k + ' → ' + notes[k]).join('\n');
+    setTimeout(() => showModernAlert('Benzer adlar eşleştirildi', 'Dosyadaki şu adlar, 2. Asistanlar listesindeki en yakın adla eşleştirildi:\n\n' + lines + '\n\nYanlış bir eşleşme varsa 5. Nöbet Listesi\'nde düzeltebilirsiniz.'), 700);
+}
+
 function parseDocxTableAndSetSchedule(xmlStr) {
+        window.__importNameNotes = {};
         const parser = new DOMParser();
         const xmlDoc = parser.parseFromString(xmlStr, "text/xml");
         const rows = xmlDoc.getElementsByTagName("w:tr");
@@ -8253,6 +8306,14 @@ function parseDocxTableAndSetSchedule(xmlStr) {
                     const rawName = cells[colIdx].trim();
                     if (rawName && rawName !== '-' && rawName !== 'BOŞ' && rawName !== '(BOŞ)') {
                         let matchedDoc = docs.find(d => d.name.toLocaleLowerCase('tr-TR') === rawName.toLocaleLowerCase('tr-TR'));
+                        if (!matchedDoc) {
+                            // Dosyada bir-iki harf farkıyla yazılmış adlar mevcut asistanla eşleştirilir (ör. KARAKŞE → Karakışe)
+                            matchedDoc = findDocByNameLoose(rawName);
+                            if (matchedDoc) {
+                                window.__importNameNotes = window.__importNameNotes || {};
+                                window.__importNameNotes[rawName] = matchedDoc.name;
+                            }
+                        }
                         if (!matchedDoc) matchedDoc = { id: Date.now() + Math.random(), name: titleCase(rawName) };
                         assignObj[p] = matchedDoc;
                     } else {
@@ -8273,6 +8334,7 @@ function parseDocxTableAndSetSchedule(xmlStr) {
 
         // Bu işaret yalnızca Word tablosu başarıyla çözümlendiğinde açılır.
         window.__docxParseSucceeded = true;
+        showImportNameNotes();
         tempSwapSchedule = newTempSchedule;
         swapUndoStack = [];
         modifiedSwapKeys = new Set();

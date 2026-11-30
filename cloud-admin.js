@@ -1959,14 +1959,10 @@
     var rows = visibleMessageRows();
     if (!rows.length) { alertBox('Liste boş', 'Dışa aktarılacak kayıt yok.'); return; }
     var title = p.title + ' – Asistan İstekleri';
-    // Takvim işaretleri metne çevrilip mesajın önüne eklenir
-    var msgOf = function (r) {
-      if (!r.message_id) return '(istek göndermedi)';
-      var mt = C.marksText(r.marks), b = msgBody(r).trim();
-      return mt && b ? 'Takvim: ' + mt + '\n' + b : (mt ? 'Takvim: ' + mt : b);
-    };
-    // Alt satır: istenen gün sayısı (hafta içi / hafta sonu; istenmeyen ve izinli sayılmaz) +
-    // 2. Asistanlar'da bu kişi için girilen nöbet sayıları (yer bazında)
+    // Renkler (gruplara göre)
+    var COL = { name: '#1e3a8a', no: '#64748b', head: '#1e3a8a', headBg: '#dbeafe', label: '#334155', body: '#111827', none: '#94a3b8', sep: '#94a3b8',
+                wanted: '#15803d', unwanted: '#b91c1c', permit: '#a16207', duty: '#6d28d9' };
+    var TYPES = [['wanted', 'İstenen'], ['unwanted', 'İstenmeyen'], ['permit', 'İzinli']];
     var appDocs = (typeof docs !== 'undefined' && Array.isArray(docs)) ? docs : [];
     var wOf = {}; ((typeof dates !== 'undefined' && Array.isArray(dates)) ? dates : []).forEach(function (x) { wOf[x.str] = !!x.isW; });
     var places = (typeof activePlaces !== 'undefined' && Array.isArray(activePlaces)) ? activePlaces.slice() : [];
@@ -1975,14 +1971,30 @@
     var cloudDuty = {};
     var cp = (S.defs && S.defs.duty_targets && S.defs.duty_targets.people) || {};
     Object.keys(cp).forEach(function (n) { cloudDuty[lc(n)] = cp[n]; });
-    var statsOf = function (r) {
-      var parts = [];
-      if (r.message_id) {
-        var wd = 0, we = 0;
-        Object.keys(r.marks || {}).forEach(function (ds) { if (r.marks[ds] === 'wanted') { if (isWeekend(ds)) we++; else wd++; } });
-        parts.push('İstenen gün: ' + wd + ' hafta içi, ' + we + ' hafta sonu');
+    var sep = function () { return { t: ' · ', c: COL.sep }; };
+    var countText = function (wd, we) { return (wd || we) ? wd + ' hafta içi, ' + we + ' hafta sonu' : 'yok'; };
+    // Bir kişinin hücresi: satırlar ve her satırda renkli parçalar
+    var linesOf = function (r) {
+      var L = [];
+      if (!r.message_id) L.push({ parts: [{ t: '(istek göndermedi)', c: COL.none, i: true }] });
+      else {
+        var marks = r.marks || {}, cal = [];
+        TYPES.forEach(function (ty) {
+          var sub = {}; Object.keys(marks).forEach(function (ds) { if (marks[ds] === ty[0]) sub[ds] = ty[0]; });
+          var txt = C.marksText(sub); if (!txt) return;
+          if (cal.length) cal.push(sep());
+          cal.push({ t: txt, c: COL[ty[0]] });
+        });
+        if (cal.length) L.push({ parts: [{ t: 'Takvim: ', c: COL.label, b: true }].concat(cal) });
+        String(msgBody(r) || '').trim().split(/\r?\n/).forEach(function (ln) { if (ln.trim()) L.push({ parts: [{ t: ln, c: COL.body }] }); });
+        // İstenen / istenmeyen / izinli gün sayıları
+        var cnt = {}; TYPES.forEach(function (ty) { cnt[ty[0]] = [0, 0]; });
+        Object.keys(marks).forEach(function (ds) { var c = cnt[marks[ds]]; if (c) c[isWeekend(ds) ? 1 : 0]++; });
+        var cl = [];
+        TYPES.forEach(function (ty, k) { if (k) cl.push(sep()); cl.push({ t: ty[1] + ' gün: ' + countText(cnt[ty[0]][0], cnt[ty[0]][1]), c: COL[ty[0]] }); });
+        L.push({ small: true, parts: cl });
       }
-      // Önce Supabase'teki ortak kopya (her bilgisayarda aynı), yoksa bu bilgisayardaki 2. Asistanlar verisi
+      // Tutacağı nöbet (2. Asistanlar; önce Supabase'teki ortak kopya)
       var t = cloudDuty[lc(r.full_name)];
       if (!t) { var d = appDocs.find(function (x) { return x && lc(x.name) === lc(r.full_name); }); if (d) t = dutySnapshotOf([d])[d.name]; }
       if (t) {
@@ -1992,25 +2004,30 @@
           if (!w && !e) return '';
           return pl + ' ' + [w ? w + ' hafta içi' : '', e ? e + ' hafta sonu' : ''].filter(Boolean).join(', ');
         }).filter(Boolean);
-        if (q.length) parts.push('Girilen nöbet: ' + q.join('; '));
+        if (q.length) L.push({ small: true, parts: [{ t: 'Tutacağı nöbet: ', c: COL.duty, b: true }, { t: q.join('; '), c: COL.duty }] });
       }
-      return parts.join(' · ');
+      return L;
     };
-    var cellHtml = function (r) { var st = statsOf(r); return esc(msgOf(r)).split('\n').join('<br>') + (st ? '<div class="s">' + esc(st) + '</div>' : ''); };
+    var spanHtml = function (pt) {
+      return '<span style="color:' + pt.c + (pt.b ? ';font-weight:bold' : '') + (pt.i ? ';font-style:italic' : '') + '">' + esc(pt.t) + '</span>';
+    };
+    var cellHtml = function (r) {
+      return linesOf(r).map(function (ln) { return '<div class="' + (ln.small ? 's' : 'l') + '">' + ln.parts.map(spanHtml).join('') + '</div>'; }).join('');
+    };
     var fname = (p.title + ' - Asistan İstekleri').replace(/[\\/:*?"<>|]+/g, ' ').trim();
     var tableHtml = function (forWord) {
       return '<table' + (forWord ? ' width="100%" border="1" cellspacing="0" cellpadding="3"' : '') + '><colgroup><col style="width:6%"><col style="width:23%"><col style="width:71%"></colgroup>' +
         '<thead><tr><th class="n">No</th><th>Ad Soyad</th><th>İstek Mesajı</th></tr></thead><tbody>' +
-        rows.map(function (r, i) { return '<tr><td class="n">' + (i + 1) + '</td><td>' + esc(r.full_name) + '</td><td class="m">' + cellHtml(r) + '</td></tr>'; }).join('') +
+        rows.map(function (r, i) { return '<tr><td class="n">' + (i + 1) + '</td><td class="nm">' + esc(r.full_name) + '</td><td class="m">' + cellHtml(r) + '</td></tr>'; }).join('') +
         '</tbody></table>';
     };
-    var css = 'body{font-family:Arial,Helvetica,sans-serif;margin:0;color:#000}' +
-      'h1{font-size:11pt;margin:0 0 2mm}' +
+    var css = 'body{font-family:Arial,Helvetica,sans-serif;margin:0;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+      'h1{font-size:11pt;margin:0 0 2mm;color:' + COL.head + '}' +
       'table{width:calc(100% - 1mm);table-layout:fixed;border-collapse:collapse;font-size:8.5pt}' +
       'thead{display:table-header-group}tr{page-break-inside:avoid}' +
-      'th,td{border:0.3mm solid #999;padding:0.6mm 1.5mm;text-align:left;vertical-align:top;overflow-wrap:anywhere;word-wrap:break-word;line-height:1.25}' +
-      'th{background:#eee}th.n,td.n{text-align:center;padding-left:0.5mm;padding-right:0.5mm}' +
-      '.s{font-size:7.5pt;font-style:italic;color:#333;margin-top:0.5mm}';
+      'th,td{border:0.3mm solid #94a3b8;padding:0.6mm 1.5mm;text-align:left;vertical-align:top;overflow-wrap:anywhere;word-wrap:break-word;line-height:1.25}' +
+      'th{background:' + COL.headBg + ';color:' + COL.head + '}th.n,td.n{text-align:center;padding-left:0.5mm;padding-right:0.5mm}td.n{color:' + COL.no + '}' +
+      'td.nm{color:' + COL.name + ';font-weight:bold}.s{font-size:7.5pt;font-style:italic;margin-top:0.4mm}';
     if (kind === 'print') {
       var w = window.open('', '_blank', 'noopener=no'); if (!w) return;
       w.document.write('<html><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>@page{size:A4 portrait;margin:10mm}' + css + '</style></head><body><h1>' + esc(title) + '</h1>' + tableHtml(false) + '</body></html>');
@@ -2020,8 +2037,10 @@
     if (kind === 'word') {
       var doc = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">' +
         '<head><meta charset="utf-8"><title>' + esc(title) + '</title><style>@page WordSection1{size:21cm 29.7cm;margin:1cm}div.WordSection1{page:WordSection1}' +
-        'body{font-family:Arial;font-size:8.5pt}h1{font-size:11pt;margin:0 0 4pt}table{border-collapse:collapse;width:100%;table-layout:fixed}' +
-        'th,td{border:0.5pt solid #999;padding:1pt 3pt;vertical-align:top;font-size:8.5pt;mso-line-height-rule:exactly;line-height:10pt}th{background:#eee}th.n,td.n{text-align:center}tr{page-break-inside:avoid}.s{font-size:7.5pt;font-style:italic;color:#333;margin-top:1pt}</style></head>' +
+        'body{font-family:Arial;font-size:8.5pt}h1{font-size:11pt;margin:0 0 4pt;color:' + COL.head + '}table{border-collapse:collapse;width:100%;table-layout:fixed}' +
+        'th,td{border:0.5pt solid #94a3b8;padding:1pt 3pt;vertical-align:top;font-size:8.5pt;mso-line-height-rule:exactly;line-height:10pt}' +
+        'th{background:' + COL.headBg + ';color:' + COL.head + '}th.n,td.n{text-align:center}td.n{color:' + COL.no + '}td.nm{color:' + COL.name + ';font-weight:bold}' +
+        'tr{page-break-inside:avoid}.s{font-size:7.5pt;font-style:italic;margin-top:1pt}</style></head>' +
         '<body><div class="WordSection1"><h1>' + esc(title) + '</h1>' + tableHtml(true) + '</div></body></html>';
       var blob = new Blob(['﻿', doc], { type: 'application/msword' });
       var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname + '.doc';
@@ -2030,18 +2049,22 @@
     }
     if (kind === 'pdf') {
       if (!window.pdfMake) { alertBox('PDF', 'PDF kütüphanesi yüklenemedi; internet bağlantınızı kontrol edin.'); return; }
-      var body = [[{ text: 'No', bold: true, fillColor: '#eeeeee', alignment: 'center' }, { text: 'Ad Soyad', bold: true, fillColor: '#eeeeee' }, { text: 'İstek Mesajı', bold: true, fillColor: '#eeeeee' }]]
+      var pdfLine = function (ln) {
+        return { text: ln.parts.map(function (pt) { return { text: pt.t, color: pt.c, bold: !!pt.b, italics: !!pt.i || !!ln.small }; }),
+                 fontSize: ln.small ? 7 : 8, margin: ln.small ? [0, 1, 0, 0] : [0, 0, 0, 0] };
+      };
+      var hd = function (t, al) { return { text: t, bold: true, fillColor: COL.headBg, color: COL.head, alignment: al || 'left' }; };
+      var body = [[hd('No', 'center'), hd('Ad Soyad'), hd('İstek Mesajı')]]
         .concat(rows.map(function (r, i) {
-          var st = statsOf(r);
-          return [{ text: String(i + 1), alignment: 'center' }, r.full_name,
-            st ? { stack: [msgOf(r), { text: st, fontSize: 7, italics: true, color: '#333333', margin: [0, 1, 0, 0] }] } : msgOf(r)];
+          return [{ text: String(i + 1), alignment: 'center', color: COL.no }, { text: r.full_name, bold: true, color: COL.name },
+            { stack: linesOf(r).map(pdfLine) }];
         }));
       window.pdfMake.createPdf({
         pageSize: 'A4', pageMargins: [28, 28, 28, 28],
         content: [
-          { text: title, fontSize: 11, bold: true, margin: [0, 0, 0, 6] },
+          { text: title, fontSize: 11, bold: true, color: COL.head, margin: [0, 0, 0, 6] },
           { table: { headerRows: 1, dontBreakRows: true, widths: [18, '23%', '*'], body: body },
-            layout: { hLineWidth: function () { return 0.5; }, vLineWidth: function () { return 0.5; }, hLineColor: function () { return '#999'; }, vLineColor: function () { return '#999'; },
+            layout: { hLineWidth: function () { return 0.5; }, vLineWidth: function () { return 0.5; }, hLineColor: function () { return '#94a3b8'; }, vLineColor: function () { return '#94a3b8'; },
                       paddingLeft: function () { return 3; }, paddingRight: function () { return 3; }, paddingTop: function () { return 1.5; }, paddingBottom: function () { return 1.5; } } }
         ],
         defaultStyle: { fontSize: 8, lineHeight: 1.1 }
