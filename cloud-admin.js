@@ -290,7 +290,8 @@
         c.from('app_settings').select('*').eq('key', 'joker_priority').maybeSingle(),
         S.isAdmin ? c.from('assistants').select('id,username,contact_email,auth_user_id') : Promise.resolve({ data: [] }),
         c.from('app_settings').select('*').eq('key', 'app_rules').maybeSingle(),
-        c.from('app_settings').select('*').eq('key', 'seniority').maybeSingle()
+        c.from('app_settings').select('*').eq('key', 'seniority').maybeSingle(),
+        c.from('app_settings').select('*').eq('key', 'duty_targets').maybeSingle()
       ]);
       var err = r.find(function (x) { return x.error; });
       if (err) throw err.error;
@@ -300,7 +301,8 @@
         special_units: r[1].data || [], work_places: r[2].data || [],
         joker_priority: r[3].data ? r[3].data.value : null, joker_priority_row: r[3].data || null,
         app_rules: r[5].data ? r[5].data.value : null, app_rules_row: r[5].data || null,
-        seniority: r[6].data ? r[6].data.value : null, seniority_row: r[6].data || null
+        seniority: r[6].data ? r[6].data.value : null, seniority_row: r[6].data || null,
+        duty_targets: r[7].data ? r[7].data.value : null, duty_targets_row: r[7].data || null
       };
       S.defs = d;
       S.lastFetch = Date.now();
@@ -311,6 +313,7 @@
       if (isPanelOpen()) renderPanel();
       pulse();
       ensureMirroredWork();
+      seedDutyTargets();
       return true;
     } catch (e) {
       console.warn('Tanımlar alınamadı:', e);
@@ -366,9 +369,59 @@
       writeRules(cur).then(function () { if (isPanelOpen() && S.tab === 'rules') renderPanel(); });
     }, 700);
   }
+  // ---- 2. Asistanlar nöbet yerleri ve sayıları (app_settings 'duty_targets') — dışa aktarımın her bilgisayarda aynı olması için.
+  // Yalnızca bu bilgisayarda sayılar gerçekten değiştirildiğinde (kayıttan önceki hâlle karşılaştırılarak) yazılır;
+  // böylece eski veriyle açılan bir bilgisayar daha yeni bilgiyi ezmez. Uygulamanın kendi verisine dokunulmaz.
+  function dutySnapshotOf(list) {
+    var out = {};
+    (Array.isArray(list) ? list : []).forEach(function (d) {
+      if (!d || !d.name) return;
+      var t = {};
+      (d.allowed || []).forEach(function (pl) { var x = (d.targets || {})[pl] || {}; t[pl] = [+x.w || 0, +x.e || 0]; });
+      out[d.name] = t;
+    });
+    return out;
+  }
+  function savedDocs() { try { var sd = JSON.parse(localStorage.getItem('nobetData') || 'null'); return sd && Array.isArray(sd.docs) ? sd.docs : []; } catch (e) { return []; } }
+  /* global docs */
+  function currentDocs() { return (typeof docs !== 'undefined' && Array.isArray(docs)) ? docs : []; }
+  async function writeDutyTargets(people) {
+    if (!S.isAdmin || !S.defs) return false;
+    var c = C.getClient(), value = { updated_at: new Date().toISOString(), people: people };
+    var r = S.defs.duty_targets_row ? await c.from('app_settings').update({ value: value }).eq('key', 'duty_targets').select()
+                                     : await c.from('app_settings').insert({ key: 'duty_targets', value: value }).select();
+    if (r.error || !r.data || !r.data.length) { if (r.error) console.warn('Nöbet sayıları eşitlenemedi:', r.error); return false; }
+    S.defs.duty_targets = value; S.defs.duty_targets_row = r.data[0];
+    pulse();
+    return true;
+  }
+  function pushDutySoon(before) {
+    var now = dutySnapshotOf(currentDocs());
+    if (!Object.keys(now).length || sameRules(now, before)) return; // bu kayıtta değişiklik yok
+    clearTimeout(S._dutyTimer);
+    S._dutyTimer = setTimeout(function () {
+      var cur = dutySnapshotOf(currentDocs());
+      if (S.defs && S.defs.duty_targets && sameRules(cur, S.defs.duty_targets.people)) return;
+      if (!S.defs) { S._dutyPending = true; return; }
+      writeDutyTargets(cur);
+    }, 1200);
+  }
+  // Bulutta henüz yoksa (ilk kullanım) ya da bekleyen değişiklik varsa bu bilgisayardaki sayılarla başlatılır
+  function seedDutyTargets() {
+    if (!S.isAdmin || !S.defs) return;
+    var cur = dutySnapshotOf(currentDocs());
+    if (!Object.keys(cur).length) return;
+    if (S._dutyPending || !S.defs.duty_targets) { S._dutyPending = false; writeDutyTargets(cur); }
+  }
   function hookSaveData() {
     var orig = window.saveData; if (typeof orig !== 'function' || orig.__ncHooked) return;
-    var wrapped = function () { var out = orig.apply(this, arguments); try { pushRulesSoon(); } catch (e) {} return out; };
+    var wrapped = function () {
+      var before = null; try { before = dutySnapshotOf(savedDocs()); } catch (e) {}
+      var out = orig.apply(this, arguments);
+      try { pushRulesSoon(); } catch (e) {}
+      try { pushDutySoon(before); } catch (e) {}
+      return out;
+    };
     wrapped.__ncHooked = true;
     window.saveData = wrapped;
   }
@@ -1697,6 +1750,9 @@
     var places = (typeof activePlaces !== 'undefined' && Array.isArray(activePlaces)) ? activePlaces.slice() : [];
     if (typeof refakatciMode !== 'undefined' && refakatciMode) places.push('Refakatçi');
     var isWeekend = function (ds) { if (Object.prototype.hasOwnProperty.call(wOf, ds)) return wOf[ds]; var g = new Date(ds + 'T00:00:00').getDay(); return g === 0 || g === 6; };
+    var cloudDuty = {};
+    var cp = (S.defs && S.defs.duty_targets && S.defs.duty_targets.people) || {};
+    Object.keys(cp).forEach(function (n) { cloudDuty[lc(n)] = cp[n]; });
     var statsOf = function (r) {
       var parts = [];
       if (r.message_id) {
@@ -1704,10 +1760,13 @@
         Object.keys(r.marks || {}).forEach(function (ds) { if (r.marks[ds] === 'wanted') { if (isWeekend(ds)) we++; else wd++; } });
         parts.push('İstenen gün: ' + wd + ' hafta içi, ' + we + ' hafta sonu');
       }
-      var d = appDocs.find(function (x) { return x && lc(x.name) === lc(r.full_name); });
-      if (d && d.targets) {
-        var q = places.filter(function (pl) { return (d.allowed || []).indexOf(pl) >= 0; }).map(function (pl) {
-          var t = d.targets[pl] || {}, w = +t.w || 0, e = +t.e || 0;
+      // Önce Supabase'teki ortak kopya (her bilgisayarda aynı), yoksa bu bilgisayardaki 2. Asistanlar verisi
+      var t = cloudDuty[lc(r.full_name)];
+      if (!t) { var d = appDocs.find(function (x) { return x && lc(x.name) === lc(r.full_name); }); if (d) t = dutySnapshotOf([d])[d.name]; }
+      if (t) {
+        var keys = Object.keys(t).sort(function (a, b) { var ia = places.indexOf(a), ib = places.indexOf(b); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); });
+        var q = keys.map(function (pl) {
+          var w = +(t[pl] || [])[0] || 0, e = +(t[pl] || [])[1] || 0;
           if (!w && !e) return '';
           return pl + ' ' + [w ? w + ' hafta içi' : '', e ? e + ' hafta sonu' : ''].filter(Boolean).join(', ');
         }).filter(Boolean);
