@@ -1972,7 +1972,7 @@
     var cp = (S.defs && S.defs.duty_targets && S.defs.duty_targets.people) || {};
     Object.keys(cp).forEach(function (n) { cloudDuty[lc(n)] = cp[n]; });
     var sep = function () { return { t: ' · ', c: COL.sep }; };
-    var countText = function (wd, we) { return (wd || we) ? wd + ' hafta içi, ' + we + ' hafta sonu' : 'yok'; };
+    var countText = function (wd, we) { return [wd ? wd + ' hafta içi' : '', we ? we + ' hafta sonu' : ''].filter(Boolean).join(', '); };
     // Bir kişinin hücresi: satırlar ve her satırda renkli parçalar
     var linesOf = function (r) {
       var L = [];
@@ -1990,9 +1990,14 @@
         // İstenen / istenmeyen / izinli gün sayıları
         var cnt = {}; TYPES.forEach(function (ty) { cnt[ty[0]] = [0, 0]; });
         Object.keys(marks).forEach(function (ds) { var c = cnt[marks[ds]]; if (c) c[isWeekend(ds) ? 1 : 0]++; });
+        // Sıfır olan kısım (ör. "0 hafta sonu") ve hiç işareti olmayan tür gösterilmez
         var cl = [];
-        TYPES.forEach(function (ty, k) { if (k) cl.push(sep()); cl.push({ t: ty[1] + ' gün: ' + countText(cnt[ty[0]][0], cnt[ty[0]][1]), c: COL[ty[0]] }); });
-        L.push({ small: true, parts: cl });
+        TYPES.forEach(function (ty) {
+          var txt = countText(cnt[ty[0]][0], cnt[ty[0]][1]); if (!txt) return;
+          if (cl.length) cl.push(sep());
+          cl.push({ t: ty[1] + ' gün: ' + txt, c: COL[ty[0]] });
+        });
+        if (cl.length) L.push({ small: true, parts: cl });
       }
       // Tutacağı nöbet (2. Asistanlar; önce Supabase'teki ortak kopya)
       var t = cloudDuty[lc(r.full_name)];
