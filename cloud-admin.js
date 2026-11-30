@@ -1655,7 +1655,7 @@
     // Takvim işaretleri metne çevrilip mesajın önüne eklenir
     var msgOf = function (r) {
       if (!r.message_id) return '(istek göndermedi)';
-      var mt = C.marksText(r.marks), b = String(r.body || '').trim();
+      var mt = C.marksText(r.marks), b = msgBody(r).trim();
       return mt && b ? 'Takvim: ' + mt + '\n' + b : (mt ? 'Takvim: ' + mt : b);
     };
     var fname = (p.title + ' - Asistan İstekleri').replace(/[\\/:*?"<>|]+/g, ' ').trim();
@@ -1705,6 +1705,11 @@
     }
   }
 
+  // Takvim işareti olan mesajda, önceden kalmış "İstek yok." yazısı gösterilmez
+  function msgBody(r) {
+    var b = String(r.body || '');
+    return b.trim() === 'İstek yok.' && r.marks && Object.keys(r.marks).length ? '' : b;
+  }
   function renderMessageList() {
     var rows = visibleMessageRows();
     var el = $('ncMsgList'); if (!el) return;
@@ -1715,7 +1720,7 @@
         '<span class="nc-muted">' + esc(C.fmtDateTime(r.updated_at)) + (r.edit_count ? ' · ' + r.edit_count + ' kez düzenlendi (ilk: ' + esc(C.fmtDateTime(r.created_at)) + ')' : '') + '</span>' +
         '<button class="nc-copy" title="Kopyala" onclick="NobetCloud.copyMsg(\'' + r.message_id + '\')"><i class="fas fa-copy"></i></button></div>' +
         (mt ? '<div class="nc-msg-marks"><i class="fas fa-calendar-check"></i> ' + esc(mt) + '</div>' : '') +
-        (String(r.body || '').trim() ? '<div class="nc-msg-body">' + esc(r.body) + '</div>' : '') + '</div>';
+        (msgBody(r).trim() ? '<div class="nc-msg-body">' + esc(msgBody(r)) + '</div>' : '') + '</div>';
     }).join('') : '<div class="nc-empty">Sonuç yok.</div>';
   }
   function periodForm(p, after) {
@@ -1760,7 +1765,7 @@
   function copyMsg(id) {
     var r = S.msg.rows.find(function (x) { return x.message_id === id; }); if (!r) return;
     var mt = C.marksText(r.marks);
-    navigator.clipboard.writeText(r.full_name + ':\n' + (mt ? 'Takvim: ' + mt + '\n' : '') + (r.body || '')).then(function () { toast('Kopyalandı', 'ok'); });
+    navigator.clipboard.writeText(r.full_name + ':\n' + (mt ? 'Takvim: ' + mt + '\n' : '') + msgBody(r)).then(function () { toast('Kopyalandı', 'ok'); });
   }
 
   // ------------------------------------------------------------------ arayüz iskeleti
