@@ -1342,17 +1342,33 @@
     M.oldSel = M.oldSel || {};
     Object.keys(M.oldSel).forEach(function (id) { if (!closedPs.some(function (x) { return x.id === id; })) delete M.oldSel[id]; });
     var nSel = Object.keys(M.oldSel).length;
-    // 1) Dönem: açık dönem seçici + Yeni Dönem Aç + Eski Dönem Mesajları; seçili dönem kartı (Düzenle / Kapat-Aç / Sil)
+    // 1) Dönem: açık dönem seçici + Yeni Dönem Aç + Mesajları Göster (sarı); seçili dönem kartı (Düzenle / Kapat-Aç / Sil)
+    var sent = M.rows.filter(function (r) { return r.message_id; }), notSent = M.rows.filter(function (r) { return !r.message_id && r.is_active; });
     var h = '<div class="nc-toolbar">' +
       (openPs.length > 1 || (openPs.length && p && !p.is_open) ? '<select class="nc-input nc-select" title="Açık dönem seçin" onchange="NobetCloud.msgPeriod(this.value)">' +
         (p && !p.is_open ? '<option value="" selected disabled>Açık dönem seçin…</option>' : '') + openPs.map(function (x) {
         return '<option value="' + x.id + '"' + (x.id === M.periodId ? ' selected' : '') + '>' + esc(x.title) + ' • Açık</option>';
       }).join('') + '</select>' : '') +
       '<button class="btn btn-success" onclick="NobetCloud.newPeriod()"><i class="fas fa-plus"></i> Yeni Dönem Aç</button>' +
-      (closedPs.length ? '<button class="btn btn-ghost nc-ghost" onclick="NobetCloud.toggleOldPeriods()"><i class="fas fa-archive"></i> Eski Dönem Mesajları (' + closedPs.length + ') <i class="fas ' + (M.showOld ? 'fa-chevron-up' : 'fa-chevron-down') + '"></i></button>' : '') +
+      (p ? '<button class="btn nc-yellow" onclick="NobetCloud.toggleMsgList()"><i class="fas ' + (M.showList ? 'fa-chevron-up' : 'fa-chevron-down') + '"></i> ' + (M.showList ? 'Mesajları Gizle' : 'Mesajları Göster') + ' (' + sent.length + '/' + (sent.length + notSent.length) + ')</button>' : '') +
+      '</div>';
+    if (!p) { $('ncMsgBody').innerHTML = h + '<div class="nc-empty">Personelin istek gönderebilmesi için "Yeni Dönem Aç" ile bir nöbet dönemi oluşturun.</div>'; return; }
+    h += '<div class="nc-period ' + (p.is_open ? 'open' : 'closed') + '"><div><b>' + esc(p.title) + '</b> <span class="nc-muted">' + C.fmtDate(p.start_date) + ' – ' + C.fmtDate(p.end_date) + '</span> ' +
+      '<span class="nc-badge ' + (p.is_open ? 'green' : 'gray') + '">' + (p.is_open ? 'Açık' : 'Kapalı') + '</span></div>' +
+      '<div class="nc-period-actions"><button class="nc-pedit" title="Dönemi düzenle" onclick="NobetCloud.editPeriod()"><i class="fas fa-pen"></i></button>' +
+      '<button class="nc-ptoggle ' + (p.is_open ? 'close' : 'open') + '" onclick="NobetCloud.togglePeriod()">' + (p.is_open ? '<i class="fas fa-lock"></i> Kapat' : '<i class="fas fa-lock-open"></i> Aç') + '</button>' +
+      '<button class="nc-pedit nc-pdel" title="Dönemi sil" onclick="NobetCloud.deletePeriod()"><i class="fas fa-trash"></i></button></div></div>';
+    // 2) Dışa aktarma + takvimden aktarma + Eski Dönemler (açılınca "Eski Dönemlerde Asistanlardan Gelen Mesajlar")
+    h += '<div class="nc-toolbar">' +
+      '<button class="btn btn-ghost nc-ghost" onclick="NobetCloud.msgExport(\'print\')"><i class="fas fa-print"></i> Yazdır</button>' +
+      '<button class="btn btn-ghost nc-ghost" onclick="NobetCloud.msgExport(\'word\')"><i class="fas fa-file-word" style="color:#2b579a"></i> Word</button>' +
+      '<button class="btn btn-ghost nc-ghost" onclick="NobetCloud.msgExport(\'pdf\')"><i class="fas fa-file-pdf" style="color:#b91c1c"></i> PDF</button>' +
+      '<button class="btn btn-primary" onclick="NobetCloud.importCalendar()" title="Personelin takvim işaretlerini 4. İstekler takvimine aktarır"><i class="fas fa-file-import"></i> Takvimden Aktar</button>' +
+      (closedPs.length ? '<button class="btn btn-dark" onclick="NobetCloud.toggleOldPeriods()"><i class="fas ' + (M.showOld ? 'fa-chevron-up' : 'fa-archive') + '"></i> ' +
+        (M.showOld ? 'Eski Dönemlerde Asistanlardan Gelen Mesajlar' : 'Eski Dönemler') + ' (' + closedPs.length + ')</button>' : '') +
       '</div>';
     if (M.showOld && closedPs.length) {
-      h += '<div class="nc-oldbox"><div class="nc-oldtitle"><i class="fas fa-archive"></i> Eski Dönem Mesajları <span class="nc-muted">— kapanan dönemlerin istekleri burada saklanır; personel ekranında görünmez</span></div>' +
+      h += '<div class="nc-oldbox"><div class="nc-oldtitle"><span class="nc-muted"><i class="fas fa-archive"></i> Kapanan dönemlerin istekleri burada saklanır; personel ekranında görünmez. Mesajları görmek için döneme tıklayın.</span></div>' +
         '<div class="nc-oldbar"><label class="nc-check"><input type="checkbox" ' + (nSel && nSel === closedPs.length ? 'checked' : '') + ' onchange="NobetCloud.oldSelAll(this.checked)"> Tümünü seç</label>' +
         '<button class="btn btn-danger nc-oldsel-del" ' + (nSel ? '' : 'disabled') + ' onclick="NobetCloud.deleteOldPeriods()"><i class="fas fa-trash"></i> Seçilenleri Sil (' + nSel + ')</button></div>' +
         '<div class="nc-oldlist">' +
@@ -1362,20 +1378,6 @@
             '<button class="nc-olddel" title="Bu dönemi ve mesajlarını sil" onclick="NobetCloud.deleteOldPeriods(\'' + x.id + '\')"><i class="fas fa-trash"></i></button></div>';
         }).join('') + '</div></div>';
     }
-    if (!p) { $('ncMsgBody').innerHTML = h + '<div class="nc-empty">Personelin istek gönderebilmesi için "Yeni Dönem Aç" ile bir nöbet dönemi oluşturun.</div>'; return; }
-    var sent = M.rows.filter(function (r) { return r.message_id; }), notSent = M.rows.filter(function (r) { return !r.message_id && r.is_active; });
-    h += '<div class="nc-period ' + (p.is_open ? 'open' : 'closed') + '"><div><b>' + esc(p.title) + '</b> <span class="nc-muted">' + C.fmtDate(p.start_date) + ' – ' + C.fmtDate(p.end_date) + '</span> ' +
-      '<span class="nc-badge ' + (p.is_open ? 'green' : 'gray') + '">' + (p.is_open ? 'Açık' : 'Kapalı') + '</span></div>' +
-      '<div class="nc-period-actions"><button class="nc-pedit" title="Dönemi düzenle" onclick="NobetCloud.editPeriod()"><i class="fas fa-pen"></i></button>' +
-      '<button class="nc-ptoggle ' + (p.is_open ? 'close' : 'open') + '" onclick="NobetCloud.togglePeriod()">' + (p.is_open ? '<i class="fas fa-lock"></i> Kapat' : '<i class="fas fa-lock-open"></i> Aç') + '</button>' +
-      '<button class="nc-pedit nc-pdel" title="Dönemi sil" onclick="NobetCloud.deletePeriod()"><i class="fas fa-trash"></i></button></div></div>';
-    // 2) Dışa aktarma + takvimden aktarma + mesajları göster
-    h += '<div class="nc-toolbar">' +
-      '<button class="btn btn-ghost nc-ghost" onclick="NobetCloud.msgExport(\'print\')"><i class="fas fa-print"></i> Yazdır</button>' +
-      '<button class="btn btn-ghost nc-ghost" onclick="NobetCloud.msgExport(\'word\')"><i class="fas fa-file-word" style="color:#2b579a"></i> Word</button>' +
-      '<button class="btn btn-ghost nc-ghost" onclick="NobetCloud.msgExport(\'pdf\')"><i class="fas fa-file-pdf" style="color:#b91c1c"></i> PDF</button>' +
-      '<button class="btn btn-primary" onclick="NobetCloud.importCalendar()" title="Personelin takvim işaretlerini 4. İstekler takvimine aktarır"><i class="fas fa-file-import"></i> Takvimden Aktar</button>' +
-      '<button class="btn btn-dark" onclick="NobetCloud.toggleMsgList()"><i class="fas ' + (M.showList ? 'fa-chevron-up' : 'fa-chevron-down') + '"></i> ' + (M.showList ? 'Mesajları Gizle' : 'Mesajları Göster') + ' (' + sent.length + '/' + (sent.length + notSent.length) + ')</button></div>';
     // 3) Gizlenebilir bölüm: filtreler, arama, sıralama, liste
     if (M.showList) {
       var chip = function (key, cls, label, n) { return '<button class="nc-chip ' + cls + (M.filter === key ? ' active' : '') + '" onclick="NobetCloud.msgFilter(\'' + key + '\')">' + label + ' (' + n + ')</button>'; };
@@ -1857,6 +1859,7 @@
       '.nc-imp-sec{border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin:10px 0;background:#fff}.nc-imp-sec h4{margin:0 0 6px;font-size:.88rem}.nc-imp-sec ul{margin:0;padding-left:18px;font-size:.82rem;color:#334155}.nc-imp-sec li{margin:3px 0}',
       '.nc-tie{border-top:1px dashed #e2e8f0;padding:8px 0;font-size:.84rem}.nc-tie:first-of-type{border-top:none}.nc-tie-opts{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.nc-tie-opts label{display:inline-flex;align-items:center;gap:5px;border:1px solid #cbd5e1;border-radius:8px;padding:5px 9px;cursor:pointer;background:#f8fafc}.nc-tie-opts label.on{background:#0f172a;color:#fff;border-color:#0f172a}',
       '.nc-oldbox{border:1px solid #e2e8f0;background:#f8fafc;border-radius:12px;padding:10px;margin:0 0 12px}.nc-oldtitle{font-weight:800;font-size:.85rem;color:#334155;margin-bottom:8px}.nc-oldtitle .nc-muted{font-weight:500}',
+      '.btn.nc-yellow{background:#facc15;border:1px solid #eab308;color:#422006;font-weight:700}.btn.nc-yellow:hover{background:#eab308}',
       '.nc-oldbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px}.nc-oldsel-del{padding:6px 12px;font-size:.8rem}.nc-oldsel-del:disabled{opacity:.45;cursor:not-allowed}',
       '.nc-oldwrap{display:flex;align-items:stretch;gap:4px;border:1px solid transparent;border-radius:12px;padding:2px}.nc-oldwrap.sel{border-color:#fca5a5;background:#fef2f2}.nc-oldwrap>input{align-self:center;margin:0 2px;width:16px;height:16px;cursor:pointer}',
       '.nc-olddel{border:1px solid #fecaca;background:#fff;color:#dc2626;border-radius:10px;padding:0 9px;cursor:pointer}.nc-olddel:hover{background:#fee2e2}',
