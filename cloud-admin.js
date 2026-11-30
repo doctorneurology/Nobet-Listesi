@@ -369,6 +369,206 @@
       writeRules(cur).then(function () { if (isPanelOpen() && S.tab === 'rules') renderPanel(); });
     }, 700);
   }
+  // ================================================================== Program verisinin bilgisayarlar arası eşitlenmesi
+  // Uygulamanın tüm nöbet verisi (localStorage'daki "nobetData..." anahtarları; Dışa/İçe Aktar ile aynı kapsam)
+  // Supabase public.app_data tablosunda ortak tutulur. Kurallar:
+  //  - Açılışta buluttaki kopya daha yeniyse ve bu bilgisayarda gönderilmemiş değişiklik yoksa buluttaki yüklenir.
+  //  - Bu bilgisayarda yapılan her değişiklik kısa bir gecikmeyle buluta yazılır (sürüm kontrollü).
+  //  - İki tarafta da değişiklik varsa kullanıcıya hangisinin kullanılacağı sorulur; seçilmeyen kopya yedeklenir.
+  //  - Ekran durumu (açık sayfa, kayıt zamanı) eşitlemede değişiklik sayılmaz.
+  var SYNC_KEY = 'nobetCloudSync_v1', SYNC_BACKUP_KEY = 'nobetSyncBackup_v1', DATA_PREFIX = 'nobetData';
+  var VOLATILE = ['savedAt', 'activePage', 'navigationVersion'];
+  var CLIENT_ID = (function () {
+    try { var k = 'nobetClientId'; var v = localStorage.getItem(k); if (!v) { v = 'c' + Math.random().toString(36).slice(2, 12); localStorage.setItem(k, v); } return v; }
+    catch (e) { return 'c' + Math.random().toString(36).slice(2, 12); }
+  })();
+  function syncRead() { try { return JSON.parse(localStorage.getItem(SYNC_KEY) || 'null'); } catch (e) { return null; } }
+  function syncWrite(v) { try { if (v) localStorage.setItem(SYNC_KEY, JSON.stringify(v)); else localStorage.removeItem(SYNC_KEY); } catch (e) {} }
+  function localSnapshot() {
+    var out = {};
+    try { Object.keys(localStorage).forEach(function (k) { if (k.indexOf(DATA_PREFIX) === 0) out[k] = localStorage.getItem(k); }); } catch (e) {}
+    return out;
+  }
+  function hashStr(str) { // cyrb53
+    var h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (var i = 0, ch; i < str.length; i++) { ch = str.charCodeAt(i); h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677); }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (h2 >>> 0).toString(36) + (h1 >>> 0).toString(36);
+  }
+  function snapshotHash(snap) {
+    var parts = Object.keys(snap || {}).sort().map(function (k) {
+      var v = snap[k];
+      if (k === DATA_PREFIX) { try { var o = JSON.parse(v); VOLATILE.forEach(function (f) { delete o[f]; }); v = JSON.stringify(canon(o)); } catch (e) {} }
+      return k + '=' + v;
+    });
+    return hashStr(parts.join('\n'));
+  }
+  function hasDocs(snap) { try { var o = JSON.parse((snap || {})[DATA_PREFIX] || 'null'); return !!(o && Array.isArray(o.docs) && o.docs.length); } catch (e) { return false; } }
+  // Buluttaki kopyayı bu bilgisayara yazar (ekran durumu korunur). Dönüş: uygulamanın yükleyeceği nobetData nesnesi
+  function writeLocalFromCloud(cloudSnap) {
+    var keep = null;
+    try { var cur = JSON.parse(localStorage.getItem(DATA_PREFIX) || 'null'); if (cur) keep = { activePage: cur.activePage }; } catch (e) {}
+    try { Object.keys(localStorage).filter(function (k) { return k.indexOf(DATA_PREFIX) === 0; }).forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {}
+    var main = null;
+    Object.keys(cloudSnap || {}).forEach(function (k) {
+      if (k.indexOf(DATA_PREFIX) !== 0) return;
+      var v = cloudSnap[k];
+      if (k === DATA_PREFIX) {
+        try { main = JSON.parse(v); main.savedAt = Date.now(); if (keep && keep.activePage) main.activePage = keep.activePage; v = JSON.stringify(main); } catch (e) {}
+      }
+      try { localStorage.setItem(k, v); } catch (e) { console.warn('Yerel kayıt yazılamadı:', k, e); }
+    });
+    try { if (typeof window.deleteNobetSnapshotFromIndexedDB === 'function') window.deleteNobetSnapshotFromIndexedDB(); } catch (e) {}
+    return main;
+  }
+  function backupLocal(label) {
+    try { localStorage.setItem(SYNC_BACKUP_KEY, JSON.stringify({ at: new Date().toISOString(), label: label, data: localSnapshot() })); } catch (e) { console.warn('Yerel yedek alınamadı (alan yetersiz olabilir):', e); }
+  }
+  async function fetchCloudData(withData) {
+    var r = await C.getClient().from('app_data').select(withData ? 'data,version,client_id,updated_at' : 'version,client_id,updated_at').eq('id', 'main').maybeSingle();
+    if (r.error) throw r.error;
+    return r.data; // null: bulutta henüz yok
+  }
+
+  // Açılış: uygulama verisini yüklemeden önce buluttaki kopyayla karşılaştırılır
+  var startupDone = null;
+  function installStartupSync() {
+    var orig = window.loadBestSavedNobetData;
+    if (typeof orig !== 'function' || orig.__ncHooked) return;
+    var wrapped = async function () {
+      var local = await orig.apply(this, arguments);
+      var res = null, expired = false;
+      try {
+        res = await Promise.race([startupSync(function () { return expired; }),
+          new Promise(function (r) { setTimeout(function () { expired = true; r(null); }, 6000); })]);
+      } catch (e) { console.warn('Bulut eşitlemesi yapılamadı:', e); }
+      startupDone = true;
+      setTimeout(afterAppLoad, 2500);
+      return (res && res.data) ? res.data : local;
+    };
+    wrapped.__ncHooked = true;
+    window.loadBestSavedNobetData = wrapped;
+  }
+  async function startupSync(isExpired) {
+    var row = await fetchCloudData(true);
+    S.dataReady = true;
+    // Bulut geç yanıt verdiyse uygulama yerel veriyle açılmıştır: yerel kayda dokunmadan sonradan denetlenir
+    if (isExpired()) { setTimeout(function () { if (row) checkRemoteData(); else { S.dataSeed = hasDocs(localSnapshot()); afterAppLoad(); } }, 3000); return null; }
+    var snap = localSnapshot(), lh = snapshotHash(snap), st = syncRead();
+    if (!row) { S.dataSeed = hasDocs(snap); return null; }            // bulutta yok: açılıştan sonra bu bilgisayardakiyle başlatılır
+    var cloudSnap = (row.data && row.data.keys) || {}, ch = snapshotHash(cloudSnap);
+    if (ch === lh) { syncWrite({ ver: row.version, hash: lh }); return null; }
+    var localDirty = !st ? hasDocs(snap) : st.hash !== lh;
+    if (!localDirty || !hasDocs(snap)) {                               // bu bilgisayarda gönderilmemiş değişiklik yok
+      if (hasDocs(snap) && st && st.hash !== lh) backupLocal('buluttan yüklemeden önce');
+      var main = writeLocalFromCloud(cloudSnap);
+      syncWrite({ ver: row.version, hash: ch });
+      refreshDailyMaps();
+      if (hasDocs(snap)) setTimeout(function () { toast('Başka bir bilgisayardaki güncel nöbet verisi yüklendi', 'ok'); }, 1500);
+      return { data: main };
+    }
+    if (st && st.ver === row.version) { S.dataPushAfterLoad = true; return null; } // yalnız bu bilgisayarda değişiklik var
+    S.dataConflict = row;                                              // iki tarafta da değişiklik var: açılıştan sonra sorulur
+    return null;
+  }
+  function refreshDailyMaps() {
+    try { /* global gunlukServisAktifMap:true, gunlukServisEkstraMap:true */
+      gunlukServisAktifMap = JSON.parse(localStorage.getItem(DATA_PREFIX + '_gunlukServisAktif') || '{}');
+      gunlukServisEkstraMap = JSON.parse(localStorage.getItem(DATA_PREFIX + '_gunlukServisEkstra') || '{}');
+    } catch (e) {}
+  }
+  // Açılıştan sonra yapılacaklar (uygulama verisi yüklendikten sonra)
+  function afterAppLoad() {
+    if (!S.dataReady) return;
+    if (S.dataConflict) { var row = S.dataConflict; S.dataConflict = null; askConflict(row); return; }
+    if (S.dataSeed || S.dataPushAfterLoad) { S.dataSeed = S.dataPushAfterLoad = false; pushDataNow(); }
+  }
+  function askConflict(row) {
+    if (S._askingConflict) return; S._askingConflict = true;
+    var when = row && row.updated_at ? C.fmtDateTime(row.updated_at) : '';
+    C.dialog({
+      title: 'Nöbet verisi iki yerde değişmiş',
+      message: 'Bu bilgisayardaki nöbet verisi ile başka bir bilgisayardan kaydedilen ortak kopya (' + when + ') farklı.\n\n' +
+        '• "Ortak kopyayı kullan": diğer bilgisayardaki güncel veri yüklenir; bu bilgisayardaki hâl yedeklenir.\n' +
+        '• "Bu bilgisayardakini kullan": bu bilgisayardaki veri ortak kopya olur; diğer bilgisayarlar da bunu kullanır.',
+      okText: 'Ortak kopyayı kullan', cancelText: 'Bu bilgisayardakini kullan', noDismiss: true
+    }).then(async function (useCloud) {
+      S._askingConflict = false;
+      if (useCloud) { await applyCloudAndReload(true); }
+      else { var r = await fetchCloudData(false).catch(function () { return null; }); syncWrite({ ver: r ? r.version : 0, hash: 'x' }); pushDataNow(true); }
+    });
+  }
+  async function applyCloudAndReload(backup) {
+    try {
+      var row = await fetchCloudData(true); if (!row) return;
+      S._reloading = true; // sayfa kapanırken yapılan otomatik kayıt yeni veriyi ezmesin
+      clearTimeout(S._dataTimer);
+      if (backup) backupLocal('ortak kopya yüklenmeden önce');
+      writeLocalFromCloud((row.data && row.data.keys) || {});
+      syncWrite({ ver: row.version, hash: snapshotHash((row.data && row.data.keys) || {}) });
+      location.reload();
+    } catch (e) { S._reloading = false; alertBox('Ortak kopya yüklenemedi', C.friendlyError(e)); }
+  }
+  // Bu bilgisayardaki değişiklikleri buluta yazar
+  function pushDataSoon() {
+    if (!S.dataReady || S._reloading) return;
+    clearTimeout(S._dataTimer);
+    S._dataTimer = setTimeout(pushDataNow, 2500);
+  }
+  async function pushDataNow(force) {
+    if (!S.dataReady || S._reloading || S._askingConflict || S._pushing) { if (S._pushing) S._pushAgain = true; return; }
+    var snap = localSnapshot(), h = snapshotHash(snap), st = syncRead();
+    if (!force && st && st.hash === h) return;
+    if (!hasDocs(snap) && !(st && st.ver)) return; // boş bir bilgisayar buluttaki veriyi ezmez
+    S._pushing = true;
+    try {
+      var c = C.getClient(), value = { keys: snap, saved_at: new Date().toISOString() }, r;
+      if (st && st.ver) r = await c.from('app_data').update({ data: value, client_id: CLIENT_ID }).eq('id', 'main').eq('version', st.ver).select('version');
+      else r = await c.from('app_data').insert({ id: 'main', data: value, client_id: CLIENT_ID }).select('version');
+      if (r.error && /23505|duplicate/i.test(String(r.error.code) + r.error.message)) r = { data: [] };
+      if (r.error) throw r.error;
+      if (!r.data || !r.data.length) {               // başka bir bilgisayar araya girdi
+        var row = await fetchCloudData(false);
+        if (row) askConflict(row);
+        return;
+      }
+      syncWrite({ ver: r.data[0].version, hash: h });
+      c.from('app_settings').upsert({ key: 'app_data_meta', value: { ver: r.data[0].version, client: CLIENT_ID, at: new Date().toISOString() } }, { onConflict: 'key' }).then(function () {});
+      pulse();
+    } catch (e) { console.warn('Nöbet verisi buluta yazılamadı:', e); }
+    finally {
+      S._pushing = false;
+      if (S._pushAgain) { S._pushAgain = false; pushDataSoon(); }
+    }
+  }
+  // Başka bir bilgisayar kaydettiğinde (canlı bildirim, sekmeye dönüş) güncel kopya alınır
+  async function checkRemoteData() {
+    if (!S.dataReady || S._reloading || S._askingConflict || !startupDone) return;
+    try {
+      var row = await fetchCloudData(false), st = syncRead();
+      if (!row || (st && st.ver >= row.version)) return;
+      if (row.client_id === CLIENT_ID && st && st.ver === row.version) return;
+      var h = snapshotHash(localSnapshot());
+      if (st && st.hash !== h) { askConflict(row); return; }     // bu bilgisayarda da gönderilmemiş değişiklik var
+      toast('Başka bir bilgisayarda yapılan değişiklikler yükleniyor…', 'ok');
+      setTimeout(function () { applyCloudAndReload(false); }, 1200);
+    } catch (e) { console.warn('Ortak kopya denetlenemedi:', e); }
+  }
+  // "Sıfırla" ortak kopyayı da boşaltır (önceki hâli bu bilgisayarda yedeklenir)
+  function hookClearData() {
+    var orig = window.clearData; if (typeof orig !== 'function' || orig.__ncHooked) return;
+    var wrapped = async function () {
+      S._reloading = true; clearTimeout(S._dataTimer); // sayfa kapanırken eski veri yeniden kaydedilmesin
+      try {
+        if (S.dataReady) await C.getClient().from('app_data').update({ data: { keys: {}, cleared_at: new Date().toISOString() }, client_id: CLIENT_ID }).eq('id', 'main');
+      } catch (e) { console.warn('Ortak kopya boşaltılamadı:', e); }
+      return orig.apply(this, arguments);
+    };
+    wrapped.__ncHooked = true;
+    window.clearData = wrapped;
+  }
+
   // ---- 2. Asistanlar nöbet yerleri ve sayıları (app_settings 'duty_targets') — dışa aktarımın her bilgisayarda aynı olması için.
   // Yalnızca bu bilgisayarda sayılar gerçekten değiştirildiğinde (kayıttan önceki hâlle karşılaştırılarak) yazılır;
   // böylece eski veriyle açılan bir bilgisayar daha yeni bilgiyi ezmez. Uygulamanın kendi verisine dokunulmaz.
@@ -416,10 +616,12 @@
   function hookSaveData() {
     var orig = window.saveData; if (typeof orig !== 'function' || orig.__ncHooked) return;
     var wrapped = function () {
+      if (S._reloading) return; // ortak kopya yüklenirken / sıfırlanırken eski veri yeniden kaydedilmez
       var before = null; try { before = dutySnapshotOf(savedDocs()); } catch (e) {}
       var out = orig.apply(this, arguments);
       try { pushRulesSoon(); } catch (e) {}
       try { pushDutySoon(before); } catch (e) {}
+      try { pushDataSoon(); } catch (e) {}
       return out;
     };
     wrapped.__ncHooked = true;
@@ -446,12 +648,17 @@
     var ch = c.channel('nobet-defs-' + Math.random().toString(36).slice(2));
     // Asistan tablosu kişisel sütunlar içerdiğinden doğrudan değil, def_signals sinyali üzerinden izlenir.
     ['def_signals', 'special_units', 'work_places', 'app_settings'].forEach(function (t) {
-      ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, scheduleRefetch);
+      ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, function (payload) {
+        scheduleRefetch();
+        var k = payload && ((payload.new && payload.new.key) || (payload.old && payload.old.key));
+        if (t === 'app_settings' && (k === 'app_data_meta' || !k)) checkRemoteData();
+      });
     });
     ch.subscribe(function (status) {
       if (status === 'SUBSCRIBED') {
         S.retry = 0; setStatus('live');
         scheduleRefetch(); // kopukluk sırasında kaçan değişiklikleri al
+        checkRemoteData();
       } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
         if (S.channel !== ch) return;
         setStatus('offline');
@@ -756,6 +963,21 @@
   function rulesJoker(k, v) { var r = rulesNow(); r.jokers[k] = !!v; saveRulesFromPanel(r); }
 
   // Uygulamanın kendi Dışa Aktar / İçe Aktar işlevleri (exportSettings / importSettings, index.html)
+  // Eşitleme sırasında yerine başka kopya yüklenen hâlin yedeği (İçe Aktar ile geri yüklenebilir dosya olarak indirilir)
+  function syncBackupHtml() {
+    var b = null; try { b = JSON.parse(localStorage.getItem(SYNC_BACKUP_KEY) || 'null'); } catch (e) {}
+    var info = '<p class="nc-hint" style="margin-top:10px"><i class="fas fa-sync-alt"></i> Nöbet verisi bilgisayarlar arasında Supabase üzerinden otomatik eşitlenir. Bir bilgisayarda yapılan değişiklik diğerlerinde de görünür.</p>';
+    if (!b || !b.data) return info;
+    return info + '<div class="nc-toolbar"><button class="btn btn-ghost nc-ghost" onclick="NobetCloud.downloadSyncBackup()"><i class="fas fa-history"></i> Eşitleme yedeğini indir (' + esc(C.fmtDateTime(b.at)) + ' · ' + esc(b.label || '') + ')</button></div>' +
+      '<p class="nc-hint">Bu bilgisayardaki önceki hâl, başka bir kopya yüklenmeden önce burada saklandı. İndirdiğiniz dosyayı "İçe Aktar" ile geri yükleyebilirsiniz.</p>';
+  }
+  function downloadSyncBackup() {
+    var b = null; try { b = JSON.parse(localStorage.getItem(SYNC_BACKUP_KEY) || 'null'); } catch (e) {}
+    if (!b || !b.data) return;
+    var blob = new Blob([JSON.stringify({ __nobetAyar: true, zaman: Date.parse(b.at) || Date.now(), veri: b.data }, null, 2)], { type: 'application/json' });
+    var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'nobet_esitleme_yedegi_' + String(b.at || '').slice(0, 10) + '.json';
+    document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 200);
+  }
   function renderBackup() {
     var hasExport = typeof window.exportSettings === 'function';
     var hasImport = typeof window.importSettings === 'function' && !!$('importSettingsInput');
@@ -764,7 +986,7 @@
       '<div class="nc-toolbar">' +
       '<button class="btn btn-primary" ' + (hasExport ? '' : 'disabled') + ' onclick="NobetCloud.exportBackup()"><i class="fas fa-download"></i> Dışa Aktar</button>' +
       '<button class="btn btn-warning" ' + (hasImport ? '' : 'disabled') + ' onclick="NobetCloud.importBackup()"><i class="fas fa-upload"></i> İçe Aktar</button>' +
-      '</div>' +
+      '</div>' + syncBackupHtml() +
       '<p class="nc-hint"><i class="fas fa-exclamation-triangle"></i> İçe Aktar, bu bilgisayardaki mevcut nöbet verilerinin yerine dosyadakileri koyar (onay istenir). Önce Dışa Aktar ile güncel hâlin yedeğini almanız önerilir.</p>';
   }
 
@@ -2007,6 +2229,8 @@
     var cache = cacheRead();
     if (cache) { applyDefinitions(cache, { fromCache: true }); setStatus('cache'); }
     if (!C.configured) return;
+    hookClearData();
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) checkRemoteData(); });
     var c = C.getClient();
     c.auth.onAuthStateChange(function (evt, session) {
       if (evt === 'PASSWORD_RECOVERY') { setTimeout(openNewPasswordModal, 50); }
@@ -2074,8 +2298,11 @@
     editPeriod: function () { periodForm(S.msg.periods.find(function (x) { return x.id === S.msg.periodId; })); },
     togglePeriod: togglePeriod, copyMsg: copyMsg,
     allCodes: allCodes, quickPeriod: quickPeriod, syncNow: syncExtraDefinitions, accountSettings: openAccountSettings,
+    downloadSyncBackup: downloadSyncBackup,
     exportBackup: function () { if (typeof window.exportSettings === 'function') window.exportSettings(); },
     importBackup: function () { var i = $('importSettingsInput'); if (i) i.click(); },
     _state: S, _derive: deriveDefinitions
   };
+  // Açılış eşitlemesi uygulama verisini okumadan önce kurulmalı (window.onload'dan önce çalışır)
+  try { if (C && C.configured) installStartupSync(); } catch (e) { console.warn('Eşitleme kurulamadı:', e); }
 })();

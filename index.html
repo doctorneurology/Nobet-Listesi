@@ -11,9 +11,9 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <!-- Supabase (merkezi tanımlar + Asistan İstek Mesajları). Bağlantı yoksa uygulama yerel kayıtlarla çalışmaya devam eder. -->
     <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-    <script defer src="config.js?v=20261130e"></script>
-    <script defer src="cloud-core.js?v=20261130e"></script>
-    <script defer src="cloud-admin.js?v=20261130e"></script>
+    <script defer src="config.js?v=20261130h"></script>
+    <script defer src="cloud-core.js?v=20261130h"></script>
+    <script defer src="cloud-admin.js?v=20261130h"></script>
 
     <style>
 /* Becayiş Tablosunda Tarih Sütununu Genişletme */
@@ -1493,13 +1493,13 @@ div[id*="becayis"] .modal-content {
         </div>
     </div>
 </div>
-    <input type="file" id="docxImportInput" accept=".doc,.docx" style="display:none;" onchange="handleDocxFileUpload(event)">
+    <input type="file" id="docxImportInput" accept=".doc,.docx,.pdf,application/pdf" style="display:none;" onchange="handleDocxFileUpload(event)">
 <div id="modalSwap" class="modal-overlay">
     <div class="modal-content" id="swapModalContent" style="max-width:1150px; width:88%; max-height:82vh; display:flex; flex-direction:column; padding:18px 24px; position:relative;" ondragenter="handleSwapDragEnter(event)" ondragover="handleSwapDragOver(event)" ondragleave="handleSwapDragLeave(event)" ondrop="handleSwapFileDrop(event)">
         
         <div id="swapDropZoneOverlay" style="display:none; position:absolute; top:0; left:0; width:100%; height:100%; background:rgba(59,130,246,0.94); z-index:100; border-radius:16px; flex-direction:column; align-items:center; justify-content:center; color:white; pointer-events:none;">
             <i class="fas fa-file-word" style="font-size:4.5rem; margin-bottom:15px;"></i>
-            <div style="font-size:1.5rem; font-weight:700;">Word (.doc / .docx) Dosyasını Buraya Bırakın</div>
+            <div style="font-size:1.5rem; font-weight:700;">Word (.doc / .docx) veya PDF Dosyasını Buraya Bırakın</div>
             <div style="font-size:0.95rem; opacity:0.9; margin-top:6px;">Nöbet günleri ve asistan eşleşmeleri otomatik algılanacaktır.</div>
         </div>
 
@@ -1515,7 +1515,7 @@ div[id*="becayis"] .modal-content {
         
         <div style="background:#f8fafc; padding:8px 14px; border-radius:6px; border:1px solid #e2e8f0; margin-bottom:8px;">
             <div style="font-size:0.82rem; color:#475569; font-weight:500;">
-                <i class="fas fa-info-circle" style="color:#3b82f6;"></i> Takas yapmak istediğiniz kişinin nöbetine tıklayın veya bilgisayarınızdan `.doc` / `.docx` listesi sürükleyip bırakın.
+                <i class="fas fa-info-circle" style="color:#3b82f6;"></i> Takas yapmak istediğiniz kişinin nöbetine tıklayın veya bilgisayarınızdan `.doc` / `.docx` ya da programın oluşturduğu `.pdf` listesi sürükleyip bırakın.
             </div>
             <div id="swapStatusInfo" style="font-size:0.85rem; font-weight:700; color:#3b82f6; margin-top:3px;">Lütfen takas yapmak istediğiniz ilk nöbeti seçin.</div>
         </div>
@@ -7862,10 +7862,10 @@ function exportWorkplacesPNG() {
 
         if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
             const file = e.dataTransfer.files[0];
-            if (/\.docx?$/i.test(file.name)) {
+            if (/\.(docx?|pdf)$/i.test(file.name)) {
                 processDocxShiftFile(file);
             } else {
-                showModernAlert("Hata", "Lütfen .doc veya .docx formatında Word dosyası yükleyin.");
+                showModernAlert("Hata", "Lütfen .doc / .docx (Word) veya bu programın oluşturduğu .pdf nöbet listesini yükleyin.");
             }
         }
     }
@@ -8010,6 +8010,80 @@ function docBinaryToDocxXml(arrayBuffer) {
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl>' + mk(header) + rows.map(mk).join('') + '</w:tbl></w:body></w:document>';
 }
 
+// ---- PDF İÇE AKTARMA: Bu programın oluşturduğu nöbet listesi PDF'i (Tarih + nöbet yeri sütunları) ----
+// PDF.js ile sayfalardaki metinler konumlarıyla okunur, tablo yeniden kurulur ve Word ile aynı
+// çözümleyiciye (w:tr / w:tc / w:t) verilir. Uzun adlar hücre içinde alt satıra kaymışsa birleştirilir.
+function loadPdfJsLib() {
+    return new Promise((resolve, reject) => {
+        if (typeof pdfjsLib !== 'undefined') return resolve(pdfjsLib);
+        const s = document.createElement('script');
+        s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+        s.onload = () => {
+            try { pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; } catch (e) {}
+            resolve(pdfjsLib);
+        };
+        s.onerror = () => reject(new Error('PDF okuyucu yüklenemedi; internet bağlantınızı kontrol edin.'));
+        document.head.appendChild(s);
+    });
+}
+function pdfJoinCellLines(list) {
+    const sorted = list.slice().sort((a, b) => (Math.abs(a.y - b.y) > 2 ? b.y - a.y : a.x - b.x));
+    return sorted.map(it => it.s.trim()).join(' ').replace(/\s+/g, ' ').trim();
+}
+async function pdfToDocxTableXml(arrayBuffer) {
+    const lib = await loadPdfJsLib();
+    const pdf = await lib.getDocument({ data: new Uint8Array(arrayBuffer) }).promise;
+    const dateRe = /^\d{2}\.\d{2}\.\d{4}/;
+    let header = null;
+    const rows = [];
+    for (let pn = 1; pn <= pdf.numPages; pn++) {
+        const page = await pdf.getPage(pn);
+        const tc = await page.getTextContent();
+        const raw = tc.items.filter(it => it.str && it.str.trim()).map(it => ({
+            s: it.str, x: it.transform[4], y: it.transform[5], w: it.width || 0, h: Math.abs(it.transform[3]) || it.height || 8
+        }));
+        // PDF kelimeleri ayrı parçalar hâlinde yazar: aynı satırda birbirine yakın kelimeler birleştirilir
+        // (hücreler arası boşluk kelime aralığından çok daha geniştir)
+        raw.sort((a, b) => (Math.abs(a.y - b.y) > 1.5 ? b.y - a.y : a.x - b.x));
+        const items = [];
+        raw.forEach(it => {
+            const last = items[items.length - 1];
+            const gap = last ? it.x - (last.x + last.w) : Infinity;
+            if (last && Math.abs(last.y - it.y) <= 1.5 && gap < Math.max(last.h, it.h) * 0.45) {
+                last.s = last.s.replace(/\s+$/, '') + (gap > 0.5 ? ' ' : '') + it.s.replace(/^\s+/, '');
+                last.w = it.x + it.w - last.x;
+            } else items.push(Object.assign({}, it));
+        });
+        const tarih = items.find(it => it.s.trim().toLocaleLowerCase('tr-TR') === 'tarih');
+        if (!tarih) continue;                                   // tablo olmayan sayfa
+        const tol = tarih.h * 0.6;
+        const cols = items.filter(it => Math.abs(it.y - tarih.y) <= tol).sort((a, b) => a.x - b.x)
+            .map(it => ({ text: it.s.trim(), cx: it.x + it.w / 2 }));
+        if (cols.length < 2) continue;
+        if (!header) header = cols.map(c => c.text);
+        const colOf = it => {
+            const cx = it.x + it.w / 2; let best = 0, bd = Infinity;
+            cols.forEach((c, i) => { const d = Math.abs(c.cx - cx); if (d < bd) { bd = d; best = i; } });
+            return best;
+        };
+        const body = items.filter(it => it.y < tarih.y - tol);
+        const dateItems = body.filter(it => dateRe.test(it.s.trim()) && colOf(it) === 0).sort((a, b) => b.y - a.y);
+        dateItems.forEach((di, k) => {
+            const top = di.y + tol, bottom = k + 1 < dateItems.length ? dateItems[k + 1].y + tol : -Infinity;
+            const cells = cols.map(() => []);
+            body.forEach(it => {
+                if (it === di || it.y > top || it.y <= bottom) return;
+                const ci = colOf(it); if (ci > 0) cells[ci].push(it);
+            });
+            rows.push([di.s.trim()].concat(cells.slice(1).map(pdfJoinCellLines)));
+        });
+    }
+    if (!header || !rows.length) throw new Error('PDF içinde nöbet tablosu bulunamadı. Yalnızca bu programın oluşturduğu nöbet listesi PDF dosyaları okunabilir.');
+    const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const mk = cells => '<w:tr>' + cells.map(c => '<w:tc><w:p><w:r><w:t>' + esc(c) + '</w:t></w:r></w:p></w:tc>').join('') + '</w:tr>';
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl>' + mk(header) + rows.map(mk).join('') + '</w:tbl></w:body></w:document>';
+}
+
 function handleDocxFileUpload(e) {
     if (e.target.files && e.target.files.length > 0) {
         const file = e.target.files[0];
@@ -8024,6 +8098,12 @@ function processDocxShiftFile(file) {
     sniff.onload = function(ev) {
         const buf = ev.target.result;
         const head = new Uint8Array(buf.slice(0, 8));
+        // Programın oluşturduğu nöbet listesi PDF'i ("%PDF")
+        if (head.length >= 4 && head[0] === 0x25 && head[1] === 0x50 && head[2] === 0x44 && head[3] === 0x46) {
+            pdfToDocxTableXml(buf).then(parseDocxTableAndSetSchedule)
+                .catch(err => showModernAlert("Hata", "PDF dosyası okunamadı: " + (err && err.message ? err.message : err)));
+            return;
+        }
         const isOle = head.length === 8 && head[0] === 0xD0 && head[1] === 0xCF && head[2] === 0x11 && head[3] === 0xE0 && head[4] === 0xA1 && head[5] === 0xB1 && head[6] === 0x1A && head[7] === 0xE1;
         if (isOle) {
             let xml = '';
@@ -8033,7 +8113,7 @@ function processDocxShiftFile(file) {
             return;
         }
         if (!(head.length >= 2 && head[0] === 0x50 && head[1] === 0x4B)) {   // .docx bir ZIP dosyasıdır ("PK")
-            showModernAlert("Hata", "Geçersiz Word belgesi. Lütfen .doc veya .docx formatında bir Word dosyası yükleyin.");
+            showModernAlert("Hata", "Geçersiz dosya. Lütfen .doc / .docx (Word) veya bu programın oluşturduğu .pdf nöbet listesini yükleyin.");
             return;
         }
         if (typeof JSZip === 'undefined') {

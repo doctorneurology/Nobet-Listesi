@@ -233,9 +233,9 @@
       var ok = document.createElement('button'); ok.type = 'button'; ok.className = 'ncd-btn ok' + (o.danger ? ' danger' : '');
       ok.textContent = o.okText || (hasCancel ? (o.input ? 'Kaydet' : 'Evet') : 'Tamam');
       ok.onclick = function () { close(okVal()); }; btns.appendChild(ok);
-      back.addEventListener('mousedown', function (e) { if (e.target === back) close(hasCancel ? cancelVal : okVal()); });
+      back.addEventListener('mousedown', function (e) { if (e.target === back && !o.noDismiss) close(hasCancel ? cancelVal : okVal()); });
       function onKey(e) {
-        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(hasCancel ? cancelVal : okVal()); }
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (!o.noDismiss) close(hasCancel ? cancelVal : okVal()); }
         else if (e.key === 'Enter' && (!inp || document.activeElement === inp || document.activeElement === ok)) { e.preventDefault(); e.stopPropagation(); close(okVal()); }
       }
       document.addEventListener('keydown', onKey, true);
