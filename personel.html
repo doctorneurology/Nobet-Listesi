@@ -81,6 +81,12 @@
   .cal .day.unwanted { background:#ef4444; border-color:#dc2626; color:#fff; }
   .cal .day.permit { background:#facc15; border-color:#eab308; color:#713f12; }
   .cal.readonly .day { cursor:default; }
+  /* İstenen günün 2 gün öncesi/sonrası istenen olarak seçilemez (nöbet arası boşluk kuralı) */
+  .cal .day.blk { background:repeating-linear-gradient(135deg,#f1f5f9 0 5px,#e2e8f0 5px 10px); color:#94a3b8; border-style:dashed; }
+  #calBox { border-radius:12px; transition:box-shadow .2s; }
+  #calBox.reject { box-shadow:0 0 0 3px rgba(239,68,68,.35), 0 0 18px rgba(239,68,68,.35); animation:calShake .4s ease-in-out; }
+  @keyframes calShake { 0%,100% { transform:translateX(0); } 20% { transform:translateX(-6px); } 40% { transform:translateX(6px); } 60% { transform:translateX(-4px); } 80% { transform:translateX(4px); } }
+  .calwarn { font-size:.8rem; color:#b91c1c; margin-top:6px; min-height:1em; }
   .calsum { font-size:.82rem; color:#334155; margin-top:8px; line-height:1.5; }
   .past .marks { font-size:.82rem; color:#334155; margin-top:4px; }
   .btn-del { background:#fff; color:#b91c1c; border:1px solid #fecaca; padding:6px 10px; font-size:.8rem; border-radius:8px; cursor:pointer; font-weight:700; }
@@ -544,16 +550,43 @@ document.addEventListener('DOMContentLoaded', function () {
       cur = new Date(y, mo + 1, 1);
     }
     box.innerHTML = html;
+    refreshDayClasses();
     var t = C.marksText(state.marks);
     $('calSum').innerHTML = t ? '<i class="fas fa-calendar-check"></i> ' + C.esc(t) : '<span class="hint">Takvimde henüz işaret yok.</span>';
+  }
+  // Nöbet kuralı: istenen bir günün 2 gün öncesi ve sonrası istenen gün olarak seçilemez (ör. 3 seçiliyse 1, 2, 4, 5 olmaz)
+  var GAP = 2;
+  function addDays(k, n) { var d = parseIso(k); d.setDate(d.getDate() + n); return iso(d); }
+  function wantedNear(k) {
+    for (var n = 1; n <= GAP; n++) { if (state.marks[addDays(k, n)] === 'wanted' || state.marks[addDays(k, -n)] === 'wanted') return true; }
+    return false;
+  }
+  function refreshDayClasses() {
+    document.querySelectorAll('#calBox .day[data-d]').forEach(function (el) {
+      var k = el.getAttribute('data-d'), v = state.marks[k];
+      var blk = !v && wantedNear(k);
+      el.className = 'day' + ((parseIso(k).getDay() % 6 === 0) ? ' we' : '') + (v ? ' ' + v : '') + (blk ? ' blk' : '');
+      if (blk) el.title = 'İstenen bir güne 2 günden yakın; istenen gün olarak seçilemez'; else el.removeAttribute('title');
+    });
+  }
+  function rejectDay() {
+    var box = $('calBox');
+    box.classList.remove('reject'); void box.offsetWidth; box.classList.add('reject');
+    clearTimeout(state.rejectT); state.rejectT = setTimeout(function () { box.classList.remove('reject'); }, 700);
+    try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) {}
+    var w = $('calWarn');
+    if (!w) { w = document.createElement('div'); w.id = 'calWarn'; w.className = 'calwarn'; box.parentNode.insertBefore(w, box.nextSibling); }
+    w.innerHTML = '<i class="fas fa-exclamation-circle"></i> İstenen günler arasında en az 2 gün boşluk olmalı; bu gün seçilemez.';
+    clearTimeout(state.warnT); state.warnT = setTimeout(function () { w.innerHTML = ''; }, 3500);
   }
   function paintDay(el, toggle) {
     var k = el && el.getAttribute('data-d'); if (!k) return;
     var v = state.tool === 'eraser' ? null : state.tool;
     if (toggle && v && state.marks[k] === v) v = null; // aynı renge tekrar dokunmak işareti kaldırır
     if ((state.marks[k] || null) === v) return;
+    if (v === 'wanted' && wantedNear(k)) { rejectDay(); return; }
     if (v) state.marks[k] = v; else delete state.marks[k];
-    el.className = 'day' + ((parseIso(k).getDay() % 6 === 0) ? ' we' : '') + (v ? ' ' + v : '');
+    refreshDayClasses();
     saveDraft(); updateStatus();
     var t = C.marksText(state.marks);
     $('calSum').innerHTML = t ? '<i class="fas fa-calendar-check"></i> ' + C.esc(t) : '<span class="hint">Takvimde henüz işaret yok.</span>';
