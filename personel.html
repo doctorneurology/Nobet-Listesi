@@ -102,6 +102,9 @@
     .card { padding:14px; } main { margin:14px auto; padding:0 10px 30px; }
     header h1 { font-size:.95rem; } .btn { width:100%; } header .btn { width:auto; padding:7px 9px; font-size:.78rem; } .hbtns { width:100%; justify-content:flex-start; flex-wrap:nowrap; } .hbtns .lg { display:none; } .hbtns .sm { display:inline; }
     .row.actions { flex-direction:column-reverse; align-items:stretch; }
+    /* Telefonda dört üst düğme (Bildirim, Şifre, Kullanıcı Adı, Çıkış) eşit genişlikte; ekrandan taşmaz */
+    .hbtns { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:6px; }
+    header .hbtns .btn { flex-direction:column; gap:3px; padding:7px 2px; font-size:.72rem; line-height:1.15; min-width:0; text-align:center; white-space:normal; }
     .tool { font-size:.75rem; padding:9px 2px; } .cal { gap:3px; } .cal .day { min-height:34px; font-size:.82rem; }
     textarea { min-height:160px; }
   }
