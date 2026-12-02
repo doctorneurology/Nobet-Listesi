@@ -110,3 +110,11 @@ npx supabase start
 npx supabase functions serve
 cd tests && npm install && node backend.test.mjs   # SUPABASE_URL / SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY ortam değişkenleriyle
 ```
+
+## Anlık bildirimler (Web Push)
+
+- Olaylar: asistan isteğini gönderince/güncelleyince → bildirimi açmış yönetici cihazları; yeni dönem açılınca → asistan cihazları; Son Dakika İzni görevlendirmesi onaylanınca → görevlendirilen asistan.
+- Akış: veritabanı tetikleyicisi → `private.push_send` (pg_net) → `push-notify` Edge Function → bildirim servisleri (Google/Apple/Mozilla). İçerik veritabanından üretilir; sayfadan bildirim gönderilemez.
+- Gizli ayarlar yalnızca Supabase'te: Edge Function secrets `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `PUSH_WEBHOOK_SECRET`; veritabanında `private.push_config` (gönderim adresi + aynı `PUSH_WEBHOOK_SECRET`). Hiçbiri depoda değildir. `config.js` yalnızca herkese açık VAPID anahtarını içerir.
+- Anahtar yenileme: yeni VAPID çifti ve parola üretilip secrets ve `private.push_config` güncellenir, `config.js`'teki herkese açık anahtar değiştirilir; kullanıcılar bildirimleri yeniden açar.
+- iPhone/iPad: bildirim için site Safari'de "Ana Ekrana Ekle" ile eklenip oradan açılmalıdır (iOS 16.4+).
