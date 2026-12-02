@@ -1032,6 +1032,7 @@
       '<button class="btn btn-success" onclick="NobetCloud.addAssistant()"><i class="fas fa-plus"></i> Ekle</button></div>';
     // Kod üretme düğmeleri tek "Kod" düğmesinin altında
     h += '<div class="nc-toolbar"><button class="btn nc-red" onclick="NobetCloud.openMessagesPanel()"><i class="fas fa-envelope-open-text"></i> Asistanlardan Gelen İstekler</button>' +
+      '<button class="btn" style="background:#0d9488;color:#fff" onclick="window.SonDakika && SonDakika.open()"><i class="fas fa-user-clock"></i> Son Dakika İzni</button>' +
       '<button class="btn btn-primary" onclick="NobetCloud.toggleCodes()"><i class="fas ' + (S.showCodeBtns ? 'fa-chevron-up' : 'fa-id-card') + '"></i> Kod</button>' +
       '<span id="ncPeriodQuick">' + periodQuickHtml() + '</span></div>';
     if (S.showCodeBtns) {
@@ -1743,13 +1744,26 @@
     });
     var inImport = {}; P.forEach(function (x) { inImport[lc(x.name)] = true; });
 
+    // 0b) Kota aşımı: istenen gün sayısı (hafta içi ya da hafta sonu) 2. Asistanlar'daki nöbet sayısını aşan kişinin
+    //     istenen günlerinin hiçbiri aktarılmaz (izinli/istenmeyen aktarılır); yönetici elle girer.
+    report.overQuota = [];
+    P.forEach(function (x) {
+      var wd = 0, we = 0, qw = 0, qe = 0;
+      Object.keys(x.r.marks).forEach(function (ds) { var dObj = dateOf[ds]; if (x.r.marks[ds] === 'wanted' && dObj) { if (dObj.isW) we++; else wd++; } });
+      workPlacesOf(x.d).forEach(function (p) { var t = (x.d.targets || {})[p] || {}; qw += +t.w || 0; qe += +t.e || 0; });
+      if (wd > qw || we > qe) {
+        x.overQuota = true;
+        report.overQuota.push({ name: x.name, wd: wd, we: we, qw: qw, qe: qe });
+      }
+    });
+
     // 1) İzinli ve istenmeyen günler: kişi bazında, kıdemden etkilenmez
     var byDay = {};
     P.forEach(function (x) {
       Object.keys(x.r.marks).sort().forEach(function (ds) {
         var type = x.r.marks[ds], dObj = dateOf[ds];
         if (!dObj) { x.res.outside++; return; }
-        if (type === 'wanted') { (byDay[ds] = byDay[ds] || []).push(x); return; }
+        if (type === 'wanted') { if (x.overQuota) { x.res.quotaSkip = (x.res.quotaSkip || 0) + 1; return; } (byDay[ds] = byDay[ds] || []).push(x); return; }
         var d = x.d; d.avail[ds] = {};
         var myPlaces = (Array.isArray(d.allowed) && d.allowed.length ? d.allowed : places).filter(function (p) { return places.indexOf(p) >= 0; });
         if (type === 'permit') { places.forEach(function (p) { d.avail[ds][p] = 'permit'; }); d.avail[ds].GENERAL = 'permit'; x.res.applied++; }
@@ -1873,6 +1887,7 @@
       var rowsHtml = rep.persons.map(function (x) {
         var skip = [];
         if (x.cleared) skip.push(x.cleared + ' eski işaret silinecek');
+        if (x.quotaSkip) skip.push(x.quotaSkip + ' istenen gün nöbet sayısını aştığı için aktarılmayacak (elle girin)');
         if (x.senLost) skip.push(x.senLost + ' istenen gün kıdem nedeniyle aktarılmayacak');
         if (x.tieLost) skip.push(x.tieLost + ' istenen gün eşit kıdem seçimine göre aktarılmayacak');
         if (x.rule) skip.push(x.rule + ' istenen gün kota/boşluk kuralına uymadı veya kişiye nöbet yeri atanmamış');
@@ -1895,6 +1910,10 @@
               '<div class="nc-tie-opts">' + t.names.map(function (n) { return opt(n, 'Yalnızca ' + n); }).join('') + opt('__all', 'Hepsini aktar') + opt('__none', 'Hiçbirini aktarma') + '</div>' +
               (t.choice ? '' : '<div class="nc-muted" style="margin-top:4px">Seçim yapmazsanız bu gün bu kişiler için aktarılmaz.</div>') + '</div>';
           }).join('') + '</div>';
+      }
+      if (rep.overQuota.length) {
+        h += '<div class="nc-imp-sec" style="border-color:#fca5a5;background:#fef2f2"><h4><i class="fas fa-exclamation-circle" style="color:#dc2626"></i> Nöbet sayısından fazla istek (' + rep.overQuota.length + ') — istenen günleri aktarılmayacak</h4><ul>' +
+          rep.overQuota.map(function (q) { return '<li><b>' + esc(q.name) + '</b>: ' + q.wd + ' hafta içi / ' + q.we + ' hafta sonu istedi; 2. Asistanlar\'daki nöbet sayısı ' + q.qw + ' hafta içi / ' + q.qe + ' hafta sonu. İstekleri dışa aktarımda görünmeye devam eder; 4. İstekler\'e elle girebilirsiniz.</li>'; }).join('') + '</ul></div>';
       }
       if (rep.seniority.length) {
         h += '<div class="nc-imp-sec" style="border-color:#fca5a5"><h4><i class="fas fa-exclamation-triangle" style="color:#dc2626"></i> Kıdem nedeniyle aktarılmayacak istekler (' + rep.seniority.length + ')</h4><ul>' +
@@ -1924,12 +1943,13 @@
       toast(rep.total + ' gün 4. İstekler takvimine aktarıldı', 'ok');
       // Kıdem / eşit kıdem kararları uyarı olarak gösterilir
       var lines = [];
+      rep.overQuota.forEach(function (q) { lines.push('• ' + q.name + ': nöbet sayısından fazla istenen gün (' + q.wd + ' H.İ / ' + q.we + ' H.S istendi; nöbet ' + q.qw + ' H.İ / ' + q.qe + ' H.S). İstenen günleri aktarılmadı, elle girin.'); });
       rep.seniority.forEach(function (s) { lines.push('• ' + dayLabel(s.ds) + ': ' + s.name + ' aktarılmadı — kıdemi daha yüksek ' + (s.winners.join(', ') || 'kişi') + ' aynı günü istedi.'); });
       rep.ties.forEach(function (t) {
         var what = t.choice === '__all' ? 'hepsi aktarıldı' : t.choice === '__none' || !t.choice ? 'hiçbiri aktarılmadı' : 'yalnızca ' + t.choice + ' aktarıldı';
         lines.push('• ' + dayLabel(t.ds) + ' (eşit kıdem: ' + t.names.join(', ') + '): ' + what + '.');
       });
-      if (lines.length) C.dialog({ title: 'Kıdem Uyarısı', message: 'Aynı güne aynı nöbet yerini isteyenler için kıdem sırası uygulandı:\n\n' + lines.join('\n'), cancelText: null, okText: 'Tamam' });
+      if (lines.length) C.dialog({ title: 'Aktarım Uyarısı', message: 'Aşağıdaki istenen günler aktarılmadı ya da kıdem sırasına göre işlendi:\n\n' + lines.join('\n'), cancelText: null, okText: 'Tamam' });
     };
     show('ncImportModal');
     render();
@@ -2298,7 +2318,7 @@
   }
 
   window.NobetCloud = {
-    start: start, isAdmin: function () { return S.isAdmin; },
+    start: start, isAdmin: function () { return S.isAdmin; }, toast: toast,
     getJokerHierarchy: function () { return S.jokerHierarchy ? S.jokerHierarchy.slice() : null; },
     openAdminPanel: openAdminPanel, openMessagesPanel: openMessagesPanel, openLogin: openLogin, logout: logout,
     refresh: fetchDefinitions,
