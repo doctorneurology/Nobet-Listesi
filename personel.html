@@ -211,14 +211,14 @@
   <!-- Şifremi unuttum -->
   <div class="card hidden" id="viewForgot">
     <h2>Şifremi Unuttum</h2>
-    <p class="sub">Kayıtlı e-posta adresiniz varsa size tek kullanımlık bir sıfırlama kodu gönderilir. E-posta adresiniz kayıtlı değilse yöneticinizden sıfırlama kodu isteyin; kodu aldıktan sonra "Kod ile şifre belirleyin" ekranını kullanın.</p>
+    <p class="sub">Kullanıcı adınızı yazıp "Kod İste"ye dokunun. Bildirimleriniz açıksa kod hemen telefonunuza bildirim olarak gelir; bildirime dokunup yeni şifrenizi belirleyin. Bildirimleriniz kapalıysa isteğiniz yöneticinize iletilir.</p>
     <form id="forgotForm">
       <label for="fgUser">Kullanıcı adı</label>
       <input type="text" id="fgUser" autocapitalize="none" spellcheck="false" required>
       <div class="msg" id="fgMsg"></div>
       <div class="row between actions" style="margin-top:12px">
         <button type="button" class="btn-link" data-go="viewLogin">Girişe dön</button>
-        <button type="submit" class="btn btn-primary" id="fgBtn"><i class="fas fa-paper-plane"></i> Kod Gönder</button>
+        <button type="submit" class="btn btn-primary" id="fgBtn"><i class="fas fa-paper-plane"></i> Kod İste</button>
       </div>
     </form>
     <p class="sub" style="margin-top:14px"><button type="button" class="btn-link" data-go="viewCode">Kodum var, şifre belirleyeceğim</button></p>
@@ -413,7 +413,7 @@ document.addEventListener('DOMContentLoaded', function () {
     var btn = $('fgBtn'); btn.disabled = true; setMsg('fgMsg', '');
     try {
       var r = await C.callFunction('account-public', { action: 'request_reset', username: C.normalizeUsername($('fgUser').value) });
-      setMsg('fgMsg', r.message || 'İstek alındı.', true);
+      setMsg('fgMsg', r.message || 'Yöneticinize kod isteğiniz iletilmiştir.', true);
     } catch (err) { setMsg('fgMsg', C.friendlyError(err)); }
     finally { btn.disabled = false; }
   });
@@ -696,8 +696,27 @@ document.addEventListener('DOMContentLoaded', function () {
     } finally { btn.disabled = false; }
   });
 
+  // ---------------- kod bildirimi: "#kod=1234&u=kullanici" ile açılınca şifre belirleme ekranı dolu gelir
+  function openCodeFromHash(h) {
+    var m = /^#kod=(\d{4,8})(?:&u=([^&]*))?$/.exec(h || '');
+    if (!m) return false;
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} // kod adres çubuğunda kalmasın
+    $('cdCode').value = m[1];
+    if (m[2]) { try { $('cdUser').value = decodeURIComponent(m[2]); } catch (e) {} }
+    $('cdPw1').value = ''; $('cdPw2').value = '';
+    show('viewCode');
+    setMsg('cdMsg', 'Kodunuz yazıldı. Yeni şifrenizi iki kez yazıp kaydedin.', true);
+    setTimeout(function () { $('cdPw1').focus(); }, 50);
+    return true;
+  }
+  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', function (e) {
+    if (e.data && e.data.type === 'nav-hash') openCodeFromHash(e.data.hash);
+  });
+  window.addEventListener('hashchange', function () { openCodeFromHash(location.hash); });
+
   // ---------------- açılış
   (async function () {
+    if (openCodeFromHash(location.hash)) return;
     try {
       var s = (await client.auth.getSession()).data.session;
       if (s) { await enter(); return; }

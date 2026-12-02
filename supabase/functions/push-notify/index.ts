@@ -1,4 +1,4 @@
-// Anlık bildirim gönderimi (Web Push). Yalnızca veritabanı tetikleyicileri (pg_net) çağırır:
+// Anlık bildirim gönderimi (Web Push). Yalnızca veritabanı tetikleyicileri (pg_net) ve diğer Edge Function'lar çağırır:
 // istek gizli "x-push-secret" başlığı olmadan reddedilir. Bildirim içeriği isteğin gövdesinden değil,
 // veritabanındaki gerçek kayıtlardan üretilir.
 // Gerekli gizli ayarlar (supabase secrets): PUSH_WEBHOOK_SECRET, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT
@@ -83,6 +83,28 @@ Deno.serve(async (req) => {
         title: "Nöbet istekleri açıldı",
         body: `${p.title} dönemi için nöbet isteklerinizi gönderebilirsiniz.`,
         url: "personel.html", tag: "donem-" + ev.period_id,
+      }));
+    }
+  } else if (ev.type === "code_request" && ev.assistant_id) {
+    // Personel "Şifremi unuttum → Kod İste" dedi → yönetici cihazları (kayıt gerçekten varsa)
+    const { data: q } = await db.from("account_code_requests").select("assistant_id, assistants(full_name, username)").eq("assistant_id", ev.assistant_id).maybeSingle();
+    if (q) {
+      const a = (q as any).assistants ?? {};
+      results.push(await send(db, await subsOf("admin"), {
+        title: "Şifre kodu isteği",
+        body: `${a.full_name ?? "Bir asistan"}${a.username ? " (" + a.username + ")" : ""} şifresini unuttu, kod istiyor.`,
+        url: "index.html", tag: "kodistek-" + ev.assistant_id, icon: "admin-icon-192.png",
+      }));
+    }
+  } else if (ev.type === "account_code" && ev.assistant_id && /^\d{4,8}$/.test(String(ev.code ?? ""))) {
+    // Yönetici kod üretti → kodun sahibi asistanın cihazları. Bildirime dokununca kod ekranı dolu açılır.
+    const { data: a } = await db.from("assistants").select("id, username, is_active").eq("id", ev.assistant_id).maybeSingle();
+    if (a && a.is_active && a.username) {
+      const until = ev.expires_at ? new Date(String(ev.expires_at)).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+      results.push(await send(db, await subsOf("staff", [a.id]), {
+        title: ev.purpose === "activation" ? "Aktivasyon kodunuz" : "Şifre sıfırlama kodunuz",
+        body: `Kod: ${ev.code} · Kullanıcı adı: ${a.username}. Dokunup yeni şifrenizi belirleyin.${until ? " Son geçerlilik: " + until : ""}`,
+        url: `personel.html#kod=${ev.code}&u=${encodeURIComponent(a.username)}`, tag: "kod",
       }));
     }
   } else if (ev.type === "son_dakika") {

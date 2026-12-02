@@ -99,3 +99,19 @@ export function validatePassword(p: unknown): string {
 export function staffAuthPassword(p: string): string {
   return STAFF_PW_PREFIX + p;
 }
+
+// Diğer Edge Function'lardan bildirim gönderimi: push-notify gizli başlıkla çağrılır.
+// Bildirim gönderilemese de asıl işlem bozulmaz; null döner.
+export async function notifyPush(ev: Record<string, unknown>): Promise<{ results?: { ok?: number }[] } | null> {
+  const secret = Deno.env.get("PUSH_WEBHOOK_SECRET"), base = Deno.env.get("SUPABASE_URL");
+  if (!secret || !base) return null;
+  try {
+    const r = await fetch(`${base}/functions/v1/push-notify`, {
+      method: "POST", headers: { "Content-Type": "application/json", "x-push-secret": secret }, body: JSON.stringify(ev),
+    });
+    return r.ok ? await r.json() : null;
+  } catch (e) {
+    console.warn("bildirim çağrısı başarısız:", (e as Error).message);
+    return null;
+  }
+}

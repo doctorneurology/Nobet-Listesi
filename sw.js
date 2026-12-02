@@ -18,10 +18,16 @@ self.addEventListener('push', function (e) {
 self.addEventListener('notificationclick', function (e) {
   e.notification.close();
   var url = new URL((e.notification.data && e.notification.data.url) || 'index.html', self.registration.scope).href;
+  var page = function (u) { return u.split('#')[0].split('?')[0]; };
+  var hash = url.indexOf('#') >= 0 ? url.slice(url.indexOf('#')) : '';
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
     for (var i = 0; i < list.length; i++) {
       var c = list[i];
-      if (c.url.split('?')[0] === url.split('?')[0] && 'focus' in c) return c.focus();
+      if (page(c.url) === page(url) && 'focus' in c) {
+        // Sayfa zaten açıksa (ör. şifre kodu bildirimi) yönlendirme bilgisi sayfaya iletilir
+        if (hash) c.postMessage({ type: 'nav-hash', hash: hash });
+        return c.focus();
+      }
     }
     return self.clients.openWindow(url);
   }));

@@ -1,17 +1,21 @@
 // Herkese açık hesap işlemleri (oturum gerektirmez):
 //  - redeem: kullanıcı adı + tek kullanımlık kod + yeni şifre (aktivasyon veya sıfırlama)
-//  - request_reset: kayıtlı e-postası olan personele sıfırlama kodu gönderir (e-posta servisi tanımlıysa)
+//  - request_reset: "Kod İste" — kodu üretip kişinin cihazına bildirimle gönderir; olmazsa yöneticiye iletir
 // Kaba kuvvet koruması: kullanıcı adı başına 5 hatalı denemede 15 dk kilit; kod başına 5 hatada kod iptal.
 //  - set_own_username: oturum açmış personel kendi kullanıcı adını değiştirir
 import { createClient } from "jsr:@supabase/supabase-js@2.45.4";
 import {
   corsHeaders, json, HttpError, serviceClient, staffEmail, normalizeUsername, isValidUsername,
-  normalizeCode, generateCode, hashCode, timingSafeEqual, validatePassword, staffAuthPassword, CODE_LENGTH,
+  normalizeCode, generateCode, hashCode, timingSafeEqual, validatePassword, staffAuthPassword, CODE_LENGTH, notifyPush,
 } from "../_shared/util.ts";
 
 const MAX_FAILS = 5;
 const LOCK_MINUTES = 15;
-const EMAIL_RESET_TTL_MIN = 60;
+const REQUEST_REPEAT_MIN = 10;
+const REQUESTS_PER_HOUR = 20;
+const AUTO_TTL_MIN = 60;
+const AUTO_REPEAT_MIN = 2;
+const AUTO_PER_HOUR = 5;
 const GENERIC_FAIL = "Kullanıcı adı veya kod hatalı ya da kodun süresi dolmuş.";
 
 type Svc = ReturnType<typeof serviceClient>;
@@ -86,24 +90,9 @@ async function redeem(svc: Svc, body: Record<string, unknown>) {
   // Diğer açık kodları iptal et
   await svc.from("account_codes").update({ revoked_at: nowIso }).eq("assistant_id", a.id).is("used_at", null).is("revoked_at", null);
   await svc.from("account_lockouts").delete().eq("username", username);
+  await svc.from("account_code_requests").delete().eq("assistant_id", a.id);
   await svc.from("audit_log").insert({ table_name: "accounts", row_id: a.id, action: `redeem_${match.purpose}`, actor: authUserId, new_data: { username } });
   return { ok: true, username, purpose: match.purpose };
-}
-
-async function sendResetEmail(to: string, fullName: string, username: string, code: string): Promise<boolean> {
-  const apiKey = Deno.env.get("RESEND_API_KEY");
-  const from = Deno.env.get("MAIL_FROM");
-  if (!apiKey || !from) return false;
-  const site = Deno.env.get("STAFF_SITE_URL") ?? "";
-  const text = `Merhaba ${fullName},\n\nNöbet Listesi personel hesabınız (${username}) için şifre sıfırlama kodunuz: ${code}\n` +
-    `Kod ${EMAIL_RESET_TTL_MIN} dakika geçerlidir ve yalnızca bir kez kullanılabilir.\n${site ? `\nGiriş: ${site}\n` : ""}\n` +
-    `Bu isteği siz yapmadıysanız bu e-postayı dikkate almayın.`;
-  const r = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from, to: [to], subject: "Nöbet Listesi – şifre sıfırlama kodu", text }),
-  });
-  return r.ok;
 }
 
 // Personel kendi kullanıcı adını değiştirir (aktif hesap ve geçerli oturum gerekir).
@@ -133,30 +122,63 @@ async function setOwnUsername(req: Request, svc: Svc, body: Record<string, unkno
   return { ok: true, username };
 }
 
-async function requestReset(svc: Svc, body: Record<string, unknown>) {
-  const generic = { ok: true, message: "Kayıtlı bir e-posta adresiniz varsa sıfırlama kodu gönderildi. E-postanız yoksa yöneticinize başvurun." };
-  const username = normalizeUsername(body.username);
-  if (!isValidUsername(username)) return generic;
-  await checkLock(svc, username);
-  const { data: a } = await svc.from("assistants").select("*").eq("username", username).maybeSingle();
-  if (!a || !a.is_active || !a.contact_email || !a.auth_user_id || a.account_status !== "active") return generic;
-  if (!Deno.env.get("RESEND_API_KEY") || !Deno.env.get("MAIL_FROM")) return generic;
-
-  // Saatte en fazla 3 e-posta
-  const since = new Date(Date.now() - 3600_000).toISOString();
-  const { count } = await svc.from("account_codes").select("id", { count: "exact", head: true })
-    .eq("assistant_id", a.id).eq("purpose", "reset").gt("created_at", since);
-  if ((count ?? 0) >= 3) return generic;
-
-  await svc.from("account_codes").update({ revoked_at: new Date().toISOString() })
+// Şifremi unuttum → "Kod İste" (kullanıcı kararı 2026-12-02: anlık iletişim):
+//  1) Hesabı aktif ve bildirimleri açık cihazı olan personele sistem kodu kendisi üretir ve bildirimle gönderir.
+//     Kod yalnızca kişinin daha önce kendi oturumuyla kaydettiği cihazlara gider; isteyen başkasına gösterilmez.
+//  2) Bildirim gönderilemezse istek yöneticiye iletilir ("Kod istedi" etiketi + yönetici bildirimi).
+// Sınırlar: kişi başına 2 dakikada bir, saatte en fazla 5 otomatik kod; yöneticiye 10 dakikada bir, toplam saatte 20 bildirim.
+const SENT_MSG = "Kodunuz telefonunuza bildirim olarak gönderildi. Bildirime dokunup yeni şifrenizi belirleyin.";
+const ADMIN_MSG = "Yöneticinize kod isteğiniz iletilmiştir.";
+async function autoCode(svc: Svc, a: Record<string, any>): Promise<boolean> {
+  if (!a.auth_user_id || a.account_status !== "active") return false;
+  const { count: subs } = await svc.from("push_subscriptions").select("id", { count: "exact", head: true })
+    .eq("role", "staff").eq("assistant_id", a.id);
+  if (!subs) return false;
+  const now = Date.now();
+  // Otomatik gönderimler denetim kaydından sayılır (yöneticinin ürettiği kodlar karışmasın)
+  const { data: recent } = await svc.from("audit_log").select("at").eq("table_name", "accounts")
+    .eq("action", "auto_reset_code").eq("row_id", a.id).gt("at", new Date(now - 3600_000).toISOString())
+    .order("at", { ascending: false });
+  if (recent?.length && now - new Date(recent[0].at).getTime() < AUTO_REPEAT_MIN * 60_000) {
+    const { count: open } = await svc.from("account_codes").select("id", { count: "exact", head: true })
+      .eq("assistant_id", a.id).is("used_at", null).is("revoked_at", null).gt("expires_at", new Date(now).toISOString());
+    if (open) return true; // az önce gönderildi, kod hâlâ geçerli
+  }
+  if ((recent ?? []).length >= AUTO_PER_HOUR) return false;
+  await svc.from("account_codes").update({ revoked_at: new Date(now).toISOString() })
     .eq("assistant_id", a.id).is("used_at", null).is("revoked_at", null);
-  const code = generateCode();
-  await svc.from("account_codes").insert({
-    assistant_id: a.id, purpose: "reset", code_hash: await hashCode(code),
-    expires_at: new Date(Date.now() + EMAIL_RESET_TTL_MIN * 60_000).toISOString(),
-  });
-  await sendResetEmail(a.contact_email, a.full_name, username, code);
-  return generic;
+  const code = generateCode(), expires = new Date(now + AUTO_TTL_MIN * 60_000).toISOString();
+  const { data: row, error } = await svc.from("account_codes").insert({
+    assistant_id: a.id, purpose: "reset", code_hash: await hashCode(code), expires_at: expires,
+  }).select("id").single();
+  if (error || !row) return false;
+  const pr = await notifyPush({ type: "account_code", assistant_id: a.id, code, expires_at: expires, purpose: "reset" });
+  const pushed = (pr?.results ?? []).reduce((n: number, r: { ok?: number }) => n + (r?.ok ?? 0), 0);
+  if (!pushed) { // hiçbir cihaza ulaşmadı: kod geçersiz kılınır, istek yöneticiye düşer
+    await svc.from("account_codes").update({ revoked_at: new Date().toISOString() }).eq("id", row.id);
+    return false;
+  }
+  await svc.from("account_code_requests").delete().eq("assistant_id", a.id);
+  await svc.from("audit_log").insert({ table_name: "accounts", row_id: a.id, action: "auto_reset_code", actor: null, new_data: { username: a.username } });
+  return true;
+}
+async function requestReset(svc: Svc, body: Record<string, unknown>) {
+  const admin = { ok: true, sent: false, message: ADMIN_MSG };
+  const username = normalizeUsername(body.username);
+  if (!isValidUsername(username)) return admin;
+  const { data: a } = await svc.from("assistants").select("id, username, is_active, auth_user_id, account_status").eq("username", username).maybeSingle();
+  if (!a || !a.is_active) return admin;
+  if (await autoCode(svc, a)) return { ok: true, sent: true, message: SENT_MSG };
+  const now = Date.now();
+  const { data: prev } = await svc.from("account_code_requests").select("requested_at").eq("assistant_id", a.id).maybeSingle();
+  if (prev && now - new Date(prev.requested_at).getTime() < REQUEST_REPEAT_MIN * 60_000) return admin;
+  const { count } = await svc.from("account_code_requests").select("assistant_id", { count: "exact", head: true })
+    .gt("requested_at", new Date(now - 3600_000).toISOString());
+  const { error } = await svc.from("account_code_requests").upsert({ assistant_id: a.id, requested_at: new Date(now).toISOString() });
+  if (error) throw new HttpError(500, "İstek kaydedilemedi. Lütfen tekrar deneyin.");
+  if ((count ?? 0) < REQUESTS_PER_HOUR) await notifyPush({ type: "code_request", assistant_id: a.id });
+  await svc.from("audit_log").insert({ table_name: "accounts", row_id: a.id, action: "code_request", actor: null, new_data: { username } });
+  return admin;
 }
 
 Deno.serve(async (req) => {

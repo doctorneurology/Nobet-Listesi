@@ -291,11 +291,13 @@
         S.isAdmin ? c.from('assistants').select('id,username,contact_email,auth_user_id') : Promise.resolve({ data: [] }),
         c.from('app_settings').select('*').eq('key', 'app_rules').maybeSingle(),
         c.from('app_settings').select('*').eq('key', 'seniority').maybeSingle(),
-        c.from('app_settings').select('*').eq('key', 'duty_targets').maybeSingle()
+        c.from('app_settings').select('*').eq('key', 'duty_targets').maybeSingle(),
+        c.from('account_code_requests').select('assistant_id,requested_at') // "Kod İste" ile gelen istekler (okunamazsa yok sayılır)
       ]);
-      var err = r.find(function (x) { return x.error; });
+      var err = r.slice(0, 8).find(function (x) { return x.error; });
       if (err) throw err.error;
       var acc = {}; (r[4].data || []).forEach(function (x) { acc[x.id] = x; });
+      (r[8].data || []).forEach(function (x) { acc[x.assistant_id] = Object.assign({}, acc[x.assistant_id] || {}, { code_requested_at: x.requested_at }); });
       var d = {
         assistants: (r[0].data || []).map(function (a) { return Object.assign({}, a, acc[a.id] || {}); }),
         special_units: r[1].data || [], work_places: r[2].data || [],
@@ -1027,6 +1029,7 @@
   // ---- Asistanlar
   function accountBadge(a) {
     if (!a.is_active) return '<span class="nc-badge gray">Pasif</span>';
+    if (a.code_requested_at) return '<span class="nc-badge red" title="' + esc(C.fmtDateTime(a.code_requested_at)) + ' · Satırdaki anahtar simgesiyle kod üretin">Kod istedi</span>';
     if (a.account_status === 'active') return '<span class="nc-badge green" title="Kullanıcı adı: ' + esc(a.username) + '">Hesap aktif</span>';
     if (a.account_status === 'pending') return '<span class="nc-badge amber">Aktivasyon bekliyor</span>';
     return '<span class="nc-badge gray">Hesap yok</span>';
@@ -1217,6 +1220,10 @@
       '<div class="modal-header"><h2><i class="fas fa-id-card" style="color:var(--primary)"></i> ' + esc(title) + '</h2><span class="close-modal" onclick="NobetCloud.close(\'ncCodesModal\')">&times;</span></div>' +
       '<div class="nc-warn"><i class="fas fa-exclamation-triangle"></i> Kodlar güvenlik nedeniyle <b>yalnızca şimdi</b> gösterilir ve sunucuda okunamaz biçimde saklanır. Her kod tek kullanımlıktır. Kodu kişiye özel iletin (toplu gruplara yazmayın).</div>' +
       '<p>Giriş adresi: <b>' + esc(url) + '</b> → "Aktivasyon / Şifre Belirleme"</p>' +
+      // Tek kişiye üretilen kod bildirimle de gönderildiyse sonucu söylenir
+      (ok.length === 1 && typeof ok[0].pushed === 'number' ? (ok[0].pushed > 0
+        ? '<div class="nc-warn" style="background:#dcfce7;border-color:#86efac;color:#166534"><i class="fas fa-bell"></i> Kod, kişinin telefonuna bildirim olarak gönderildi. Ayrıca iletmenize gerek yok.</div>'
+        : '<div class="nc-warn"><i class="fas fa-bell-slash"></i> Kişinin bildirimleri kapalı olduğu için kod gönderilemedi. Kodu kişiye kendiniz iletin.</div>') : '') +
       (ok.length ? '<table class="nc-table"><thead><tr><th>Asistan</th><th>Kullanıcı adı</th><th>Kod</th><th>Son geçerlilik</th></tr></thead><tbody>' +
         ok.map(function (r) { return '<tr><td>' + esc(r.full_name) + '</td><td><code>' + esc(r.username) + '</code></td><td><code class="nc-code">' + esc(r.code) + '</code></td><td>' + esc(C.fmtDateTime(r.expires_at)) + '</td></tr>'; }).join('') + '</tbody></table>' : '') +
       (bad.length ? '<p class="nc-muted">Atlananlar: ' + bad.map(function (r) { return esc(r.full_name) + ' (' + esc(r.error) + ')'; }).join(', ') + '</p>' : '') +
@@ -1320,11 +1327,11 @@
     var a = findAs(id); if (!a) return;
     var isActiveAcc = a.account_status === 'active';
     confirmBox(isActiveAcc ? 'Şifre Sıfırlama' : 'Aktivasyon Kodu',
-      a.full_name + (isActiveAcc ? ' için 24 saat geçerli tek kullanımlık şifre sıfırlama kodu üretilecek. Mevcut şifresi kişi yeni şifre belirleyene kadar çalışmaya devam eder.' : ' için 72 saat geçerli aktivasyon kodu üretilecek.') + ' Devam edilsin mi?',
+      a.full_name + (isActiveAcc ? ' için 24 saat geçerli tek kullanımlık şifre sıfırlama kodu üretilecek. Mevcut şifresi kişi yeni şifre belirleyene kadar çalışmaya devam eder.' : ' için 72 saat geçerli aktivasyon kodu üretilecek.') + ' Kişinin bildirimleri açıksa kod telefonuna bildirim olarak da gönderilir. Devam edilsin mi?',
       async function () {
         try {
-          var r = isActiveAcc ? await C.callFunction('admin-accounts', { action: 'issue_reset', assistant_id: id })
-                              : (await C.callFunction('admin-accounts', { action: 'issue_activation', assistant_ids: [id] })).results[0];
+          var r = isActiveAcc ? await C.callFunction('admin-accounts', { action: 'issue_reset', assistant_id: id, notify: true })
+                              : (await C.callFunction('admin-accounts', { action: 'issue_activation', assistant_ids: [id], notify: true })).results[0];
           showCodes([r], isActiveAcc ? 'Şifre Sıfırlama Kodu' : 'Aktivasyon Kodu');
         } catch (e) { alertBox('Kod üretilemedi', C.friendlyError(e)); }
         fetchDefinitions();
@@ -1573,7 +1580,7 @@
   }
 
   // ---- denetim kaydı
-  var ACTION_TR = { INSERT: 'Eklendi', UPDATE: 'Güncellendi', DELETE: 'Silindi', deactivate: 'Pasife alındı', activate: 'Aktifleştirildi', issue_activation: 'Aktivasyon kodu', issue_reset: 'Sıfırlama kodu', set_username: 'Kullanıcı adı', delete_assistant: 'Asistan silindi', remove_account: 'Hesap kaldırıldı', redeem_activation: 'Hesap etkinleştirildi', redeem_reset: 'Şifre yenilendi' };
+  var ACTION_TR = { INSERT: 'Eklendi', UPDATE: 'Güncellendi', DELETE: 'Silindi', deactivate: 'Pasife alındı', activate: 'Aktifleştirildi', issue_activation: 'Aktivasyon kodu', issue_reset: 'Sıfırlama kodu', set_username: 'Kullanıcı adı', delete_assistant: 'Asistan silindi', remove_account: 'Hesap kaldırıldı', redeem_activation: 'Hesap etkinleştirildi', redeem_reset: 'Şifre yenilendi', code_request: 'Kod isteği' };
   var TABLE_TR = { assistants: 'Asistan', special_units: 'Özellikli birim', work_places: 'Görev yeri', app_settings: 'Ayar', request_periods: 'Dönem', app_admins: 'Yönetici', accounts: 'Hesap' };
   async function loadAudit() {
     var r = await C.getClient().from('audit_log').select('at,table_name,action,row_id,new_data,old_data').order('at', { ascending: false }).limit(60);
@@ -2259,7 +2266,7 @@
       '.nc-name{font-weight:600;color:#0f172a;display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}.nc-name small{font-weight:400;color:#64748b;font-size:.75rem}',
       '.nc-lock{color:#94a3b8;font-size:.75rem}',
       '.nc-rank{font-weight:800;color:var(--primary,#0f172a);width:22px;text-align:center}',
-      '.nc-badge{font-size:.72rem;font-weight:700;border-radius:10px;padding:2px 8px;white-space:nowrap}.nc-badge.green{background:#dcfce7;color:#166534}.nc-badge.amber{background:#fef3c7;color:#92400e}.nc-badge.gray{background:#e2e8f0;color:#475569}',
+      '.nc-badge{font-size:.72rem;font-weight:700;border-radius:10px;padding:2px 8px;white-space:nowrap}.nc-badge.green{background:#dcfce7;color:#166534}.nc-badge.amber{background:#fef3c7;color:#92400e}.nc-badge.gray{background:#e2e8f0;color:#475569}.nc-badge.red{background:#fee2e2;color:#b91c1c}',
       '.nc-empty{padding:14px;text-align:center;color:#64748b;font-size:.85rem;background:#f8fafc;border-radius:8px}',
       '.nc-import,.nc-info,.nc-warn{background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:12px 14px;margin-bottom:12px;font-size:.85rem;color:#1e3a8a}',
       '.nc-warn{background:#fffbeb;border-color:#fcd34d;color:#92400e}.nc-import p{margin:6px 0}',

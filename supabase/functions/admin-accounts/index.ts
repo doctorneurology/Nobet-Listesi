@@ -3,7 +3,7 @@
 import { createClient } from "jsr:@supabase/supabase-js@2.45.4";
 import {
   corsHeaders, json, HttpError, serviceClient, staffEmail, normalizeUsername, isValidUsername,
-  suggestUsername, generateCode, hashCode, STAFF_PW_PREFIX,
+  suggestUsername, generateCode, hashCode, STAFF_PW_PREFIX, notifyPush,
 } from "../_shared/util.ts";
 
 // Yönetici şifresi de serbest (kullanıcı kararı): Supabase'in 6 karakter alt sınırı için ön ekle saklanır.
@@ -73,7 +73,9 @@ async function revokeOpenCodes(svc: Admin, assistantId: string) {
     .eq("assistant_id", assistantId).is("used_at", null).is("revoked_at", null);
 }
 
-async function issueCode(svc: Admin, actor: string | null, assistantId: string, purpose: "activation" | "reset", ttlHours: number) {
+// notify: tek kişiye kod üretildiğinde kod, kişinin bildirimleri açık cihazlarına da gönderilir
+// (toplu kod listelerinde gönderilmez). Bekleyen "kod isteği" her durumda kapanır.
+async function issueCode(svc: Admin, actor: string | null, assistantId: string, purpose: "activation" | "reset", ttlHours: number, notify = false) {
   await revokeOpenCodes(svc, assistantId);
   const code = generateCode();
   const expires = new Date(Date.now() + ttlHours * 3600_000).toISOString();
@@ -81,7 +83,11 @@ async function issueCode(svc: Admin, actor: string | null, assistantId: string, 
     assistant_id: assistantId, purpose, code_hash: await hashCode(code), expires_at: expires, created_by: actor,
   });
   if (error) throw new HttpError(500, "Kod kaydedilemedi.");
-  return { code, expires_at: expires };
+  await svc.from("account_code_requests").delete().eq("assistant_id", assistantId);
+  if (!notify) return { code, expires_at: expires };
+  const pr = await notifyPush({ type: "account_code", assistant_id: assistantId, code, expires_at: expires, purpose });
+  const pushed = (pr?.results ?? []).reduce((n, r) => n + (r?.ok ?? 0), 0);
+  return { code, expires_at: expires, pushed };
 }
 
 async function setBan(svc: Admin, authUserId: string, banned: boolean) {
@@ -117,7 +123,7 @@ Deno.serve(async (req) => {
           }
           const { error: upErr } = await svc.from("assistants").update({ username, account_status: "pending" }).eq("id", a.id);
           if (upErr) throw new HttpError(500, "Asistan güncellenemedi.");
-          const c = await issueCode(svc, actor, a.id, "activation", ACTIVATION_TTL_HOURS);
+          const c = await issueCode(svc, actor, a.id, "activation", ACTIVATION_TTL_HOURS, body.notify === true && ids.length === 1);
           results.push({ assistant_id: a.id, full_name: a.full_name, username, ...c });
           await audit(svc, actor, "issue_activation", a.id, { username });
         }
@@ -128,7 +134,7 @@ Deno.serve(async (req) => {
         const a = await getAssistant(svc, body.assistant_id);
         if (!a.is_active) throw new HttpError(409, "Pasif asistan için sıfırlama başlatılamaz.");
         if (!a.auth_user_id || a.account_status !== "active") throw new HttpError(409, "Bu asistanın aktif hesabı yok; aktivasyon kodu üretin.");
-        const c = await issueCode(svc, actor, a.id, "reset", RESET_TTL_HOURS);
+        const c = await issueCode(svc, actor, a.id, "reset", RESET_TTL_HOURS, body.notify === true);
         await audit(svc, actor, "issue_reset", a.id, {});
         return json(req, { assistant_id: a.id, full_name: a.full_name, username: a.username, ...c });
       }
