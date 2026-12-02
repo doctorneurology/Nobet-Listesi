@@ -11,9 +11,9 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <!-- Supabase (merkezi tanımlar + Asistan İstek Mesajları). Bağlantı yoksa uygulama yerel kayıtlarla çalışmaya devam eder. -->
     <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-    <script defer src="config.js?v=20261130k"></script>
-    <script defer src="cloud-core.js?v=20261130k"></script>
-    <script defer src="cloud-admin.js?v=20261130k"></script>
+    <script defer src="config.js?v=20261202a"></script>
+    <script defer src="cloud-core.js?v=20261202a"></script>
+    <script defer src="cloud-admin.js?v=20261202a"></script>
 
     <style>
 /* Becayiş Tablosunda Tarih Sütununu Genişletme */
@@ -939,6 +939,78 @@ div[id*="becayis"] .modal-content {
 .roster-add { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .roster-add .joker-select { flex: 1 1 140px; min-width: 0; }
 .roster-empty-msg { color: #94a3b8; font-size: 0.85rem; padding: 10px; text-align: center; border: 1px dashed #cbd5e1; border-radius: 8px; }
+
+/* Tablet / dar pencere: 1–7 sekmeleri tek satırda kalır, yazı gerekirse iki satıra iner (yana kaymaz) */
+@media (max-width: 1150px) {
+    .stepper { overflow: visible; }
+    .step { white-space: normal; padding: 12px 6px; font-size: 0.86rem; line-height: 1.25; display: flex; align-items: center; justify-content: center; min-width: 0; }
+}
+/* ===================== TELEFON / DAR EKRAN UYUMU =====================
+   Yalnızca dar ekranlarda geçerlidir; bilgisayar görünümü değişmez. Sayfa hiçbir zaman yana kaymaz:
+   geniş içerik ekrana sığdırılır, sığmayan büyük tablolar (takvim, nöbet tabloları) kendi kutusu içinde kayar. */
+@media (max-width: 760px) {
+    html, body { overflow-x: clip; max-width: 100%; }
+    body { padding: 0; }
+    .container { border-radius: 0; min-height: 100vh; max-width: 100vw; overflow-x: clip; }
+    .header { flex-wrap: wrap; gap: 10px; padding: 14px 14px 12px; }
+    .header-content h1 { font-size: 1.02rem; line-height: 1.3; }
+    .header > div:last-child { width: 100%; flex-wrap: wrap; gap: 8px !important; }
+    /* 1–7 sekmeleri: yana kaymak yerine iki satır (4 + 3) */
+    .stepper { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); overflow: visible; }
+    .step { padding: 9px 3px; font-size: 0.72rem; line-height: 1.2; white-space: normal; border-bottom-width: 3px;
+            display: flex; align-items: center; justify-content: center; min-height: 40px; word-break: break-word; }
+    .content { padding: 12px; }
+    /* Satır hâlindeki düğme/alan grupları taşacağına alt satıra iner */
+    .content div[style*="display:flex"], .content div[style*="display: flex"],
+    .modal-content div[style*="display:flex"], .modal-content div[style*="display: flex"] { flex-wrap: wrap; }
+    .content div[style*="display:flex"] > *, .content div[style*="display: flex"] > * { min-width: 0; }
+    .btn { white-space: normal; font-size: 0.82rem; padding: 8px 12px; }
+    .content h2 { font-size: 1.05rem; }
+    /* 2. Asistanlar: tablo yerine kart düzeni (ad üstte, nöbet yerleri altta) */
+    #p2 .config-table thead { display: none; }
+    #p2 .config-table, #p2 .config-table tbody { display: block; width: 100%; }
+    #p2 .config-table tr { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center;
+                           border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; background: #fff; }
+    #p2 .config-table td { border-bottom: none; padding: 6px 8px; }
+    #p2 .config-table td:nth-child(3) { grid-column: 1 / -1; grid-row: 2; padding-top: 0; }
+    #p2 .config-table td:nth-child(4) { grid-column: 3; grid-row: 1; }
+    #p2 .config-table td:nth-child(3) > div { gap: 6px !important; }
+    #p2 .unit-config, #p2 .unit-config-ref { flex: 1 1 150px; margin: 0; gap: 6px; padding: 6px 8px; justify-content: space-between; box-sizing: border-box; }
+    #p2 .lbl-check { min-width: 0; flex: 1 1 auto; font-size: 0.8rem; gap: 5px; }
+    #p2 .mini-inp { width: 34px; padding: 5px 1px; font-size: 0.85rem; }
+    #p2 .quota-group .q-label-top { font-size: 0.62rem; }
+    #p2 .config-table td[colspan] { grid-column: 1 / -1; }
+    /* Pencereler ekranı aşmasın */
+    .modal-content { width: 96vw !important; max-width: 96vw !important; max-height: 92vh; overflow-y: auto; padding: 14px !important; box-sizing: border-box; }
+    .modal-overlay { padding: 0 !important; align-items: center; }
+    /* Pencere başlığı: başlık + kapatma (×) üstte, diğer bilgiler alt satırda; × hep sağ üst köşede */
+    .modal-header { flex-wrap: wrap; gap: 6px 10px; position: relative; padding-right: 36px; margin-bottom: 14px; padding-bottom: 12px; }
+    .modal-header h2 { font-size: 1.12rem; gap: 8px; }
+    .modal-header .close-modal { position: absolute; top: -4px; right: 0; padding: 0 4px; line-height: 1; }
+    .modal-header .nc-head-right { width: 100%; flex-wrap: wrap; gap: 6px 12px; font-size: 0.78rem; }
+    /* Büyük tablolar kendi kutusunda kayar (sayfa kaymaz) */
+    .cal-wrapper { max-height: 65vh; }
+    /* 4. İstekler takvimi: ad sütunu daralır, daha çok gün görünür */
+    #calContainer { --cal-name-w: 118px; --cal-day-w: 38px; }
+    #calContainer .cal-head.name-col { padding-left: 6px; padding-right: 4px; }
+    #calContainer .doc-name { font-size: 0.78rem; max-width: 108px; white-space: normal; line-height: 1.2; overflow-wrap: anywhere; }
+    #calContainer .quota-line { flex-direction: column; width: 100%; }
+    #calContainer .q-label { font-size: 0.58rem; }
+    /* 3. Çalışma Yerleri: birim sorumlusu kartları iki sütun */
+    .su-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    /* 7. Sonuç: indirme düğmeleri üçerli (Nöbet ×3 / Görev Yeri ×2 / Joker ×3), özet kutusu tek sütun */
+    .final-export-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    .final-export-row > :nth-child(6) { grid-column: 1; }
+    .btn-export { white-space: normal; font-size: 0.74rem; padding: 8px 4px; line-height: 1.2; }
+    .joker-summary-box { grid-template-columns: 1fr; gap: 12px; padding: 12px; }
+    /* Sağ alttaki ses düğmesi sayfanın son düğmelerini örtmesin */
+    .content { padding-bottom: 70px; }
+    table { max-width: none; }
+}
+@media (max-width: 380px) {
+    .step { font-size: 0.66rem; padding: 8px 2px; }
+    .header-content h1 { font-size: 0.95rem; }
+}
 </style>
 </head>
 <body>
@@ -3581,7 +3653,7 @@ if (actionVal === null) {
     function renderCal() {
         const c = document.getElementById('calContainer'); if(!c) return; c.className = 'cal-grid'; 
         const allP = [...activePlaces]; if(refakatciMode) allP.push("Refakatçi");
-        c.style.gridTemplateColumns = `250px repeat(${dates.length}, 40px)`; let h = `<div class="cal-head">Tarih</div>`; dates.forEach(d => h+=`<div class="cal-head" style="${d.isW?'background:#ffe4e6; color:#be123c':''}">${d.d}<br>${d.wd}</div>`);
+        c.style.gridTemplateColumns = `var(--cal-name-w, 250px) repeat(${dates.length}, var(--cal-day-w, 40px))`; let h = `<div class="cal-head">Tarih</div>`; dates.forEach(d => h+=`<div class="cal-head" style="${d.isW?'background:#ffe4e6; color:#be123c':''}">${d.d}<br>${d.wd}</div>`);
         docs.forEach(d => {
             let quotaInfo = '';
             allP.forEach(p => { if(d.allowed.includes(p)) { let markedW = 0, markedE = 0; Object.keys(d.avail).forEach(dateStr => { if(d.avail[dateStr] && d.avail[dateStr][p] === 'wanted') { const dateObj = dates.find(x => x.str === dateStr); if(dateObj) { if(dateObj.isW) markedE++; else markedW++; } } }); const remW = d.targets[p].w - markedW; const remE = d.targets[p].e - markedE; const isRef = p === 'Refakatçi'; const remWClass = isRef ? 'q-rem' : (remW===0?'q-done':(remW<0?'text-red':'')); const remEClass = isRef ? 'q-rem' : (remE===0?'q-done':(remE<0?'text-red':'')); quotaInfo += `<div class="quota-line"><span class="q-label">${p}</span><span class="q-label">Kalan: <span class="${remWClass}">${remW}</span> Hİ | <span class="${remEClass}">${remE}</span> HS</span></div>`; } });

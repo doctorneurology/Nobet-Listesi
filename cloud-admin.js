@@ -2168,6 +2168,10 @@
       '.nc-login-btn:hover{color:#fff;border-color:#fff}',
       '.header>div:last-child{flex-wrap:wrap;justify-content:flex-end}',
       '@media (max-width:640px){.header{flex-wrap:wrap;gap:10px}.header>div:last-child{width:100%;justify-content:flex-start}}',
+      // Telefon: liste satırları iki satıra bölünür (üstte ad, altta durum ve düğmeler); araç çubukları alt satıra iner
+      '@media (max-width:760px){.nc-item{flex-wrap:wrap;row-gap:6px}.nc-item .nc-name{flex:1 1 150px;min-width:150px}.nc-item .nc-actions{flex-wrap:wrap;justify-content:flex-end}' +
+        '.nc-toolbar{flex-wrap:wrap}.nc-toolbar .nc-input{flex:1 1 180px;min-width:0}.nc-tabs .nc-tab{padding:6px 10px;font-size:.78rem}.nc-subtab{font-size:.74rem;padding:5px 9px}' +
+        '.nc-period{flex-wrap:wrap;gap:8px}.nc-msg-head{flex-wrap:wrap}.nc-table{font-size:.75rem}.nc-imp-sec ul{padding-left:14px}}',
       '.nc-overlay .modal-content{box-sizing:border-box}',
       // Katman sırası: Admin Paneli < paneldeki alt pencereler < uygulamanın onay/uyarı pencereleri
       '#ncAdminModal{z-index:1000}#ncMsgModal{z-index:1050}',
