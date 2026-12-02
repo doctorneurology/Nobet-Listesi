@@ -1,6 +1,6 @@
 {
   "name": "Nöbet Listesi Pro",
-  "short_name": "Nöbet Pro",
+  "short_name": "Nöbet Listesi Pro",
   "start_url": "index.html",
   "scope": "./",
   "display": "standalone",

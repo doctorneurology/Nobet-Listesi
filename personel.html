@@ -7,7 +7,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Nöbet İstek">
+<meta name="apple-mobile-web-app-title" content="Selçuk Nöroloji">
 <meta name="theme-color" content="#0f172a">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
@@ -451,8 +451,7 @@ document.addEventListener('DOMContentLoaded', function () {
         if (off) await C.push.disable('staff');
       } else {
         await C.push.enable('staff');
-        await C.push.test('staff');
-        C.dialog({ title: 'Bildirimler açıldı', message: 'Bu cihaza bir test bildirimi gönderildi; birkaç saniye içinde görmeniz gerekir.\n\nYeni nöbet dönemi açıldığında ve Son Dakika İzni ile görevlendirildiğinizde bildirim alacaksınız.', cancelText: null });
+        C.dialog({ title: 'Bildirimler açıldı', message: 'Yeni nöbet dönemi açıldığında ve Son Dakika İzni ile görevlendirildiğinizde bu cihaza bildirim gelecek.', cancelText: null });
       }
     } catch (e) {
       C.dialog({ title: 'Bildirimler açılamadı', message: e && e.message ? e.message : C.friendlyError(e), cancelText: null });
