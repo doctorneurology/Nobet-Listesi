@@ -3,14 +3,20 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="manifest" href="manifest-personel.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Nöbet İstek">
+<meta name="theme-color" content="#0f172a">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
 <title>Nöbet İstek Alanı</title>
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-<script defer src="config.js?v=20261202b"></script>
-<script defer src="cloud-core.js?v=20261202b"></script>
+<script defer src="config.js?v=20261202d"></script>
+<script defer src="cloud-core.js?v=20261202d"></script>
 <style>
   :root { --primary:#0f172a; --accent:#3b82f6; --ok:#16a34a; --err:#dc2626; --bg:#f1f5f9; --border:#e2e8f0; --muted:#64748b; }
   * { box-sizing: border-box; }
@@ -103,6 +109,7 @@
 <header><div class="in">
   <h1>Nöbet İstek Alanı<small>Selçuk Üniversitesi Nöroloji Anabilim Dalı</small></h1>
   <div class="hbtns hidden" id="hdrBtns">
+    <button class="btn btn-light" id="nfBtn" type="button" title="Bildirimler"><i class="fas fa-bell-slash"></i> <span class="lg">Bildirimler</span><span class="sm">Bildirim</span></button>
     <button class="btn btn-light" id="pwBtn" type="button" title="Şifremi Değiştir"><i class="fas fa-key"></i> <span class="lg">Şifremi Değiştir</span><span class="sm">Şifre</span></button>
     <button class="btn btn-light" id="unBtn" type="button" title="Kullanıcı Adımı Değiştir"><i class="fas fa-user-edit"></i> <span class="lg">Kullanıcı Adımı Değiştir</span><span class="sm">Kullanıcı Adı</span></button>
     <button class="btn btn-light" id="logoutBtn" type="button"><i class="fas fa-sign-out-alt"></i> Çıkış</button>
@@ -426,7 +433,32 @@ document.addEventListener('DOMContentLoaded', function () {
     finally { btn.disabled = false; }
   });
 
+  // ---------------- anlık bildirimler (yeni dönem açılınca ve Son Dakika İzni görevlendirmesinde)
+  async function refreshBell() {
+    var on = await C.push.status('staff');
+    $('nfBtn').innerHTML = '<i class="fas ' + (on ? 'fa-bell' : 'fa-bell-slash') + '"></i> <span class="lg">Bildirimler ' + (on ? 'açık' : 'kapalı') + '</span><span class="sm">Bildirim</span>';
+    $('nfBtn').title = on ? 'Bildirimler açık (kapatmak için dokunun)' : 'Bildirimleri aç';
+    return on;
+  }
+  $('nfBtn').addEventListener('click', async function () {
+    var btn = $('nfBtn'); btn.disabled = true;
+    try {
+      if (await C.push.status('staff')) {
+        var off = await C.dialog({ title: 'Bildirimler açık', message: 'Bu cihaz yeni nöbet dönemi açıldığında ve Son Dakika İzni ile görevlendirildiğinizde bildirim alıyor. Bildirimleri kapatmak istiyor musunuz?', okText: 'Bildirimleri kapat', cancelText: 'Vazgeç', danger: true });
+        if (off) await C.push.disable('staff');
+      } else {
+        await C.push.enable('staff');
+        await C.push.test('staff');
+        C.dialog({ title: 'Bildirimler açıldı', message: 'Bu cihaza bir test bildirimi gönderildi; birkaç saniye içinde görmeniz gerekir.\n\nYeni nöbet dönemi açıldığında ve Son Dakika İzni ile görevlendirildiğinizde bildirim alacaksınız.', cancelText: null });
+      }
+    } catch (e) {
+      C.dialog({ title: 'Bildirimler açılamadı', message: e && e.message ? e.message : C.friendlyError(e), cancelText: null });
+    } finally { btn.disabled = false; refreshBell(); }
+  });
+
   $('logoutBtn').addEventListener('click', async function () {
+    // ortak kullanılan cihazda başkasının bildirimleri görünmesin: çıkışta bu cihazın kaydı silinir
+    try { if (C.push.supported()) await C.push.disable('staff'); } catch (e) {}
     await client.auth.signOut();
     state = { me: null, periods: [], period: null, message: null };
     show('viewLogin');
@@ -449,6 +481,7 @@ document.addEventListener('DOMContentLoaded', function () {
     show('viewMain');
     await loadPeriod();
     watchPeriods();
+    if (C.push.supported() || C.push.isIos()) refreshBell(); else $('nfBtn').style.display = 'none';
   }
 
   // Yönetici bir dönemi açınca/kapatınca ekran kendiliğinden yenilenir (kapanan dönemin mesajı personel ekranından kalkar)

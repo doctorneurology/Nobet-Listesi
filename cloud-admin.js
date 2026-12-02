@@ -884,10 +884,11 @@
     if (tab) S.tab = tab;
     ensureModal('ncAdminModal', '<div class="modal-content nc-modal-lg">' +
       '<div class="modal-header"><h2><i class="fas fa-user-shield" style="color:var(--primary)"></i> Admin Paneli</h2>' +
-      '<div class="nc-head-right"><span class="nc-sync"><button class="nc-copylink" type="button" title="Personel giriş adresini kopyala" onclick="NobetCloud.copyStaffUrl()"><i class="fas fa-copy"></i></button> Personel giriş adresi:<a href="personel.html" target="_blank" rel="noopener">personel.html</a></span><span id="ncSyncStatus" class="nc-sync"></span><span class="close-modal" onclick="NobetCloud.close(\'ncAdminModal\')">&times;</span></div></div>' +
+      '<div class="nc-head-right"><span class="nc-sync"><button class="nc-copylink" type="button" title="Personel giriş adresini kopyala" onclick="NobetCloud.copyStaffUrl()"><i class="fas fa-copy"></i></button> Personel giriş adresi:<a href="personel.html" target="_blank" rel="noopener">personel.html</a></span><button type="button" id="ncBellBtn" class="nc-bell" onclick="NobetCloud.togglePush()" title="Bildirimler"><i class="fas fa-bell-slash"></i> Bildirimler</button><span id="ncSyncStatus" class="nc-sync"></span><span class="close-modal" onclick="NobetCloud.close(\'ncAdminModal\')">&times;</span></div></div>' +
       '<div class="nc-tabs" id="ncTabs"></div><div id="ncPanelBody"></div>' +
       '</div>');
     setStatus(S.status);
+    refreshAdminBell();
     updateChrome();
     show('ncAdminModal');
     if (!S.defs) fetchDefinitions(); else renderPanel();
@@ -977,6 +978,14 @@
     var blob = new Blob([JSON.stringify({ __nobetAyar: true, zaman: Date.parse(b.at) || Date.now(), veri: b.data }, null, 2)], { type: 'application/json' });
     var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'nobet_esitleme_yedegi_' + String(b.at || '').slice(0, 10) + '.json';
     document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 200);
+  }
+  function refreshAdminBell() {
+    var b = $('ncBellBtn'); if (!b) return;
+    if (!(C.push && (C.push.supported() || C.push.isIos()))) { b.style.display = 'none'; return; }
+    C.push.status('admin').then(function (on) {
+      b.innerHTML = '<i class="fas ' + (on ? 'fa-bell' : 'fa-bell-slash') + '"></i> Bildirimler ' + (on ? 'açık' : 'kapalı');
+      b.classList.toggle('on', !!on);
+    });
   }
   function renderBackup() {
     var hasExport = typeof window.exportSettings === 'function';
@@ -2204,6 +2213,7 @@
       '.nc-modal-lg{width:980px!important;max-width:96%!important;max-height:90vh!important;padding:22px!important}',
       '.nc-modal-sm{width:440px!important;max-width:94%!important;padding:22px!important}',
       '.nc-head-right{display:flex;align-items:center;gap:14px}',
+      '.nc-bell{border:1px solid #cbd5e1;background:#fff;color:#475569;border-radius:16px;padding:4px 10px;font-size:.78rem;font-weight:700;cursor:pointer;white-space:nowrap}.nc-bell.on{background:#ecfdf5;border-color:#86efac;color:#15803d}',
       '.nc-sync{font-size:.78rem;color:#475569;display:inline-flex;align-items:center;gap:6px}.nc-dot{width:9px;height:9px;border-radius:50%;display:inline-block}',
       '.nc-tabs{margin:-8px 0 16px;border-bottom:1px solid #e2e8f0;padding-bottom:10px}',
       '.nc-tabrow,.nc-subtabs{display:flex;gap:6px;flex-wrap:wrap}',
@@ -2368,6 +2378,21 @@
     togglePeriod: togglePeriod, copyMsg: copyMsg,
     allCodes: allCodes, quickPeriod: quickPeriod, syncNow: syncExtraDefinitions, accountSettings: openAccountSettings,
     downloadSyncBackup: downloadSyncBackup,
+    // Anlık bildirimler: bu cihaz asistan isteklerinin bildirimini alır
+    togglePush: async function () {
+      var b = $('ncBellBtn'); if (b) b.disabled = true;
+      try {
+        if (await C.push.status('admin')) {
+          var off = await C.dialog({ title: 'Bildirimler açık', message: 'Bu cihaz, asistanlar istek gönderdiğinde veya güncellediğinde bildirim alıyor. Kapatmak istiyor musunuz?', okText: 'Bildirimleri kapat', cancelText: 'Vazgeç', danger: true });
+          if (off) await C.push.disable('admin');
+        } else {
+          await C.push.enable('admin');
+          await C.push.test('admin');
+          C.dialog({ title: 'Bildirimler açıldı', message: 'Bu cihaza bir test bildirimi gönderildi; birkaç saniye içinde görmeniz gerekir.\n\nAsistanlar istek gönderdiğinde veya güncellediğinde bu cihaza bildirim gelecek.', cancelText: null });
+        }
+      } catch (e) { C.dialog({ title: 'Bildirimler açılamadı', message: e && e.message ? e.message : C.friendlyError(e), cancelText: null }); }
+      finally { if (b) b.disabled = false; refreshAdminBell(); }
+    },
     exportBackup: function () { if (typeof window.exportSettings === 'function') window.exportSettings(); },
     importBackup: function () { var i = $('importSettingsInput'); if (i) i.click(); },
     _state: S, _derive: deriveDefinitions

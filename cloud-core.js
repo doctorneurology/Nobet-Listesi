@@ -244,7 +244,57 @@
     });
   }
 
+  // ---- Anlık bildirimler (Web Push). role: 'admin' (yönetici alanı) | 'staff' (personel)
+  function b64ToU8(s) {
+    s = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+    var raw = atob(s + '='.repeat((4 - s.length % 4) % 4)), a = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) a[i] = raw.charCodeAt(i);
+    return a;
+  }
+  var push = {
+    supported: function () { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && !!cfg.vapidPublicKey && configured; },
+    isIos: function () { return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); },
+    isStandalone: function () { return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; },
+    currentSub: async function () {
+      if (!push.supported()) return null;
+      var reg = await navigator.serviceWorker.getRegistration();
+      return reg ? reg.pushManager.getSubscription() : null;
+    },
+    status: async function (role) {
+      try {
+        var sub = await push.currentSub();
+        if (!sub || Notification.permission !== 'granted') return false;
+        var r = await getClient().rpc('push_status', { p_endpoint: sub.endpoint, p_role: role });
+        return !r.error && r.data === true;
+      } catch (e) { return false; }
+    },
+    enable: async function (role) {
+      if (push.isIos() && !push.isStandalone()) throw new Error('iPhone / iPad\'de bildirim alabilmek için önce siteyi ana ekrana ekleyin: Safari\'de Paylaş düğmesi → "Ana Ekrana Ekle". Sonra ana ekrandaki simgeden açıp bu düğmeye yeniden basın.');
+      if (!push.supported()) throw new Error('Bu tarayıcı anlık bildirimleri desteklemiyor. Telefonda Chrome (Android) ya da ana ekrana eklenmiş Safari (iPhone) kullanın.');
+      var perm = await Notification.requestPermission();
+      if (perm !== 'granted') throw new Error('Bildirim izni verilmedi. Tarayıcının site ayarlarından bu site için bildirimlere izin verip yeniden deneyin.');
+      var reg = await navigator.serviceWorker.register('sw.js');
+      await navigator.serviceWorker.ready;
+      var sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(cfg.vapidPublicKey) }));
+      var j = sub.toJSON();
+      var r = await getClient().rpc('push_subscribe', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_role: role });
+      if (r.error) throw r.error;
+      return true;
+    },
+    disable: async function (role) {
+      var sub = await push.currentSub(); if (!sub) return;
+      var r = await getClient().rpc('push_unsubscribe', { p_endpoint: sub.endpoint, p_role: role });
+      if (!r.error && r.data === 0) { try { await sub.unsubscribe(); } catch (e) {} } // bu cihazda başka rol kalmadıysa
+    },
+    test: async function (role) {
+      var sub = await push.currentSub(); if (!sub) return false;
+      var r = await getClient().rpc('push_test', { p_endpoint: sub.endpoint, p_role: role });
+      return !r.error && r.data === true;
+    }
+  };
+
   window.NobetCore = {
+    push: push,
     dialog: dialog,
     configured: configured, config: cfg, getClient: getClient, callFunction: callFunction,
     staffEmail: staffEmail, normalizeUsername: normalizeUsername, esc: esc, friendlyError: friendlyError,
