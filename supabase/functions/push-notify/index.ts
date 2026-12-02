@@ -61,7 +61,7 @@ Deno.serve(async (req) => {
     if (s) results.push(await send(db, [s as Sub], {
       title: "Bildirimler açık",
       body: s.role === "admin" ? "Bu cihaz asistan isteklerinin bildirimlerini alacak." : "Bu cihaz nöbet dönemi ve görevlendirme bildirimlerini alacak.",
-      url: s.role === "admin" ? "index.html" : "personel.html", tag: "test",
+      url: s.role === "admin" ? "index.html" : "personel.html", tag: "test", icon: s.role === "admin" ? "admin-icon-192.png" : "icon-192.png",
     }));
   } else if (ev.type === "request" && ev.message_id) {
     // Asistan isteğini gönderdi / güncelledi → yönetici cihazları
@@ -71,7 +71,7 @@ Deno.serve(async (req) => {
       results.push(await send(db, await subsOf("admin"), {
         title: ev.op === "INSERT" ? "Yeni nöbet isteği" : "Nöbet isteği güncellendi",
         body: `${name} ${period ? period + " dönemi için " : ""}isteğini ${ev.op === "INSERT" ? "gönderdi" : "güncelledi"}.`,
-        url: "index.html", tag: "istek-" + m.id,
+        url: "index.html", tag: "istek-" + m.id, icon: "admin-icon-192.png",
       }));
     }
   } else if (ev.type === "period_open" && ev.period_id) {
