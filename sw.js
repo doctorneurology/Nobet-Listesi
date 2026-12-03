@@ -5,14 +5,19 @@ self.addEventListener('activate', function (e) { e.waitUntil(self.clients.claim(
 self.addEventListener('push', function (e) {
   var d = {};
   try { d = e.data ? e.data.json() : {}; } catch (err) { d = { body: e.data ? e.data.text() : '' }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'Nöbet Listesi', {
+  var shown = self.registration.showNotification(d.title || 'Nöbet Listesi', {
     body: d.body || '',
     icon: d.icon || 'icon-192.png',
     badge: d.icon || 'icon-192.png',
     tag: d.tag || undefined,
     renotify: !!d.tag,
     data: { url: d.url || 'index.html' }
-  }));
+  });
+  // Şifre kodu: talep eden sayfa bu cihazda açıksa kod ekranı hemen doldurulur
+  var fill = typeof d.fill === 'string' && /^#kod=\d{4,8}&u=[^#]*$/.test(d.fill) ? d.fill : '';
+  e.waitUntil(Promise.all([shown, fill ? self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
+    list.forEach(function (c) { if (/personel\.html/.test(c.url)) c.postMessage({ type: 'nav-hash', hash: fill }); });
+  }) : null]));
 });
 
 self.addEventListener('notificationclick', function (e) {

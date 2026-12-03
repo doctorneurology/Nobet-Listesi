@@ -73,21 +73,80 @@ async function revokeOpenCodes(svc: Admin, assistantId: string) {
     .eq("assistant_id", assistantId).is("used_at", null).is("revoked_at", null);
 }
 
-// notify: tek kişiye kod üretildiğinde kod, kişinin bildirimleri açık cihazlarına da gönderilir
-// (toplu kod listelerinde gönderilmez). Bekleyen "kod isteği" her durumda kapanır.
-async function issueCode(svc: Admin, actor: string | null, assistantId: string, purpose: "activation" | "reset", ttlHours: number, notify = false) {
+// Kod düz metin saklanmaz (yalnızca özeti). requestId: kod bir "Kod İste" talebi için üretildiyse o talep.
+async function issueCode(svc: Admin, actor: string | null, assistantId: string, purpose: "activation" | "reset", ttlHours: number, requestId: string | null = null) {
   await revokeOpenCodes(svc, assistantId);
   const code = generateCode();
   const expires = new Date(Date.now() + ttlHours * 3600_000).toISOString();
   const { error } = await svc.from("account_codes").insert({
-    assistant_id: assistantId, purpose, code_hash: await hashCode(code), expires_at: expires, created_by: actor,
+    assistant_id: assistantId, purpose, code_hash: await hashCode(code), expires_at: expires, created_by: actor, request_id: requestId,
   });
   if (error) throw new HttpError(500, "Kod kaydedilemedi.");
-  await svc.from("account_code_requests").delete().eq("assistant_id", assistantId);
-  if (!notify) return { code, expires_at: expires };
-  const pr = await notifyPush({ type: "account_code", assistant_id: assistantId, code, expires_at: expires, purpose });
-  const pushed = (pr?.results ?? []).reduce((n, r) => n + (r?.ok ?? 0), 0);
-  return { code, expires_at: expires, pushed };
+  return { code, expires_at: expires };
+}
+
+const REQUEST_TTL_HOURS = 24; // yanıtlanmayan talep 24 saat sonra geçersiz
+const CLEAR_DEVICE = { push_endpoint: null, push_p256dh: null, push_auth: null };
+
+// "Kod İste" talebi için kod üretir ve yalnızca talebi oluşturan cihaza gönderir.
+// Cihaza ulaşılamazsa kod yöneticiye gösterilir (kişiye kendisi iletir).
+async function issueRequestCode(svc: Admin, actor: string | null, requestId: unknown) {
+  if (typeof requestId !== "string" || !/^[0-9a-f-]{36}$/i.test(requestId)) throw new HttpError(400, "Geçersiz talep.");
+  const { data: r } = await svc.from("code_requests").select("id, assistant_id, short_no, status, created_at").eq("id", requestId).maybeSingle();
+  if (!r) throw new HttpError(404, "Talep bulunamadı.");
+  if (r.status !== "pending" && r.status !== "code_issued") throw new HttpError(409, r.status === "completed" ? "Bu talep tamamlanmış." : "Bu talep iptal edilmiş.");
+  if (Date.now() - new Date(r.created_at).getTime() > REQUEST_TTL_HOURS * 3600_000) {
+    await svc.from("code_requests").update({ status: "cancelled", cancel_reason: "Süresi doldu", cancelled_at: new Date().toISOString(), ...CLEAR_DEVICE }).eq("id", r.id);
+    throw new HttpError(409, "Talebin süresi dolmuş (24 saat). Kişi yeniden kod istemeli.");
+  }
+  const a = await getAssistant(svc, r.assistant_id);
+  if (!a.is_active) throw new HttpError(409, "Pasif asistan için kod üretilemez.");
+  const purpose = a.auth_user_id && a.account_status === "active" ? "reset" : "activation";
+  const c = await issueCode(svc, actor, a.id, purpose, purpose === "reset" ? RESET_TTL_HOURS : ACTIVATION_TTL_HOURS, r.id);
+  // Durum kod gönderilmeden önce güncellenir: push-notify yalnızca "code_issued" talebe gönderir
+  const { data: upd } = await svc.from("code_requests").update({ status: "code_issued", code_issued_at: new Date().toISOString(), code_expires_at: c.expires_at, code_delivered: false })
+    .eq("id", r.id).in("status", ["pending", "code_issued"]).select("id");
+  if (!upd?.length) throw new HttpError(409, "Talep bu sırada değişti; listeyi yenileyin.");
+  const pr = await notifyPush({ type: "request_code", request_id: r.id, code: c.code, username: a.username });
+  const delivered = (pr?.results ?? []).reduce((n, x) => n + (x?.ok ?? 0), 0) > 0;
+  if (delivered) await svc.from("code_requests").update({ code_delivered: true }).eq("id", r.id);
+  await audit(svc, actor, purpose === "reset" ? "issue_reset" : "issue_activation", a.id, { request_id: r.id, delivered });
+  const base = { request_id: r.id, short_no: r.short_no, assistant_id: a.id, full_name: a.full_name, username: a.username, expires_at: c.expires_at, delivered };
+  return delivered ? base : { ...base, code: c.code };
+}
+
+async function cancelRequest(svc: Admin, actor: string | null, requestId: unknown) {
+  if (typeof requestId !== "string" || !/^[0-9a-f-]{36}$/i.test(requestId)) throw new HttpError(400, "Geçersiz talep.");
+  const { data: upd } = await svc.from("code_requests").update({ status: "cancelled", cancel_reason: "Yönetici iptal etti", cancelled_at: new Date().toISOString(), ...CLEAR_DEVICE })
+    .eq("id", requestId).in("status", ["pending", "code_issued"]).select("id, assistant_id");
+  if (!upd?.length) throw new HttpError(409, "Talep zaten kapanmış.");
+  // Bu talep için üretilmiş, henüz kullanılmamış kod geçersiz olur
+  await svc.from("account_codes").update({ revoked_at: new Date().toISOString() }).eq("request_id", requestId).is("used_at", null).is("revoked_at", null);
+  await audit(svc, actor, "cancel_code_request", upd[0].assistant_id, { request_id: requestId });
+  return { ok: true };
+}
+
+// Son Dakika İzni: onaylı kayıt için görevlendirilen asistana bildirim (yönetici düğmesiyle, kayıt başına bir kez)
+const lcTr = (s: unknown) => String(s ?? "").trim().replace(/\s+/g, " ").toLocaleLowerCase("tr-TR");
+async function sonDakikaNotify(svc: Admin, actor: string | null, recordId: unknown) {
+  if (typeof recordId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(recordId)) throw new HttpError(400, "Geçersiz kayıt.");
+  const { data: row } = await svc.from("app_settings").select("value").eq("key", "son_dakika").maybeSingle();
+  const rec = ((row?.value as any)?.records ?? []).find((x: any) => x && x.id === recordId);
+  if (!rec || !rec.confirmed || !rec.sub || !rec.date) throw new HttpError(409, "Kayıt bulunamadı veya onaylı değil. Kaydedip tekrar deneyin.");
+  const sentKey = [lcTr(rec.sub), rec.date, lcTr(rec.place)].join("|").slice(0, 300);
+  const { data: ins, error } = await svc.from("son_dakika_notices").upsert({ record_id: recordId, sent_key: sentKey }, { onConflict: "record_id,sent_key", ignoreDuplicates: true }).select("record_id");
+  if (error) throw new HttpError(500, "Gönderim kaydı oluşturulamadı.");
+  if (!ins?.length) throw new HttpError(409, "Bu kayıt için bildirim zaten gönderildi.");
+  const pr = await notifyPush({ type: "son_dakika_one", record_id: recordId });
+  const res = (pr?.results ?? [])[0] as { ok?: number; to?: number; matched?: boolean } | undefined;
+  const delivered = res?.ok ?? 0;
+  if (!delivered) { // kimseye ulaşmadı: gönderim kaydı geri alınır, sonra yeniden denenebilir
+    await svc.from("son_dakika_notices").delete().eq("record_id", recordId).eq("sent_key", sentKey);
+    return { ok: true, delivered: 0, reason: res?.matched === false ? "no_assistant" : "no_device", sent_key: sentKey };
+  }
+  await svc.from("son_dakika_notices").update({ delivered }).eq("record_id", recordId).eq("sent_key", sentKey);
+  await audit(svc, actor, "son_dakika_notify", null, { record_id: recordId, delivered });
+  return { ok: true, delivered, sent_key: sentKey };
 }
 
 async function setBan(svc: Admin, authUserId: string, banned: boolean) {
@@ -123,7 +182,7 @@ Deno.serve(async (req) => {
           }
           const { error: upErr } = await svc.from("assistants").update({ username, account_status: "pending" }).eq("id", a.id);
           if (upErr) throw new HttpError(500, "Asistan güncellenemedi.");
-          const c = await issueCode(svc, actor, a.id, "activation", ACTIVATION_TTL_HOURS, body.notify === true && ids.length === 1);
+          const c = await issueCode(svc, actor, a.id, "activation", ACTIVATION_TTL_HOURS);
           results.push({ assistant_id: a.id, full_name: a.full_name, username, ...c });
           await audit(svc, actor, "issue_activation", a.id, { username });
         }
@@ -134,10 +193,14 @@ Deno.serve(async (req) => {
         const a = await getAssistant(svc, body.assistant_id);
         if (!a.is_active) throw new HttpError(409, "Pasif asistan için sıfırlama başlatılamaz.");
         if (!a.auth_user_id || a.account_status !== "active") throw new HttpError(409, "Bu asistanın aktif hesabı yok; aktivasyon kodu üretin.");
-        const c = await issueCode(svc, actor, a.id, "reset", RESET_TTL_HOURS, body.notify === true);
+        const c = await issueCode(svc, actor, a.id, "reset", RESET_TTL_HOURS);
         await audit(svc, actor, "issue_reset", a.id, {});
         return json(req, { assistant_id: a.id, full_name: a.full_name, username: a.username, ...c });
       }
+
+      case "issue_request_code": return json(req, await issueRequestCode(svc, actor, body.request_id));
+      case "cancel_code_request": return json(req, await cancelRequest(svc, actor, body.request_id));
+      case "son_dakika_notify": return json(req, await sonDakikaNotify(svc, actor, body.record_id));
 
       case "set_active": {
         const a = await getAssistant(svc, body.assistant_id);

@@ -85,47 +85,57 @@ Deno.serve(async (req) => {
         url: "personel.html", tag: "donem-" + ev.period_id,
       }));
     }
-  } else if (ev.type === "code_request" && ev.assistant_id) {
-    // Personel "Şifremi unuttum → Kod İste" dedi → yönetici cihazları (kayıt gerçekten varsa)
-    const { data: q } = await db.from("account_code_requests").select("assistant_id, assistants(full_name, username)").eq("assistant_id", ev.assistant_id).maybeSingle();
-    if (q) {
-      const a = (q as any).assistants ?? {};
+  } else if (ev.type === "code_request" && ev.request_id) {
+    // "Kod İste" talebi → yönetici cihazları. Talep başına tek bildirim (admin_notified_at koşullu güncellenir).
+    const { data: q } = await db.from("code_requests").update({ admin_notified_at: new Date().toISOString() })
+      .eq("id", ev.request_id).is("admin_notified_at", null).eq("status", "pending")
+      .select("id, short_no, created_at, assistants(full_name, username)");
+    const r = (q ?? [])[0] as any;
+    if (r) {
+      const a = r.assistants ?? {};
+      const when = new Date(r.created_at).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
       results.push(await send(db, await subsOf("admin"), {
-        title: "Şifre kodu isteği",
-        body: `${a.full_name ?? "Bir asistan"}${a.username ? " (" + a.username + ")" : ""} şifresini unuttu, kod istiyor.`,
-        url: "index.html", tag: "kodistek-" + ev.assistant_id, icon: "admin-icon-192.png",
+        title: "Şifre kodu talebi",
+        body: `${a.username ?? "?"} (${a.full_name ?? ""}) kod istiyor · ${when} · Talep no ${r.short_no}`,
+        url: `index.html#kod-talebi=${r.id}`, tag: "kodtalep-" + r.id, icon: "admin-icon-192.png",
       }));
     }
-  } else if (ev.type === "account_code" && ev.assistant_id && /^\d{4,8}$/.test(String(ev.code ?? ""))) {
-    // Yönetici kod üretti → kodun sahibi asistanın cihazları. Bildirime dokununca kod ekranı dolu açılır.
-    const { data: a } = await db.from("assistants").select("id, username, is_active").eq("id", ev.assistant_id).maybeSingle();
-    if (a && a.is_active && a.username) {
-      const until = ev.expires_at ? new Date(String(ev.expires_at)).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
-      results.push(await send(db, await subsOf("staff", [a.id]), {
-        title: ev.purpose === "activation" ? "Aktivasyon kodunuz" : "Şifre sıfırlama kodunuz",
-        body: `Kod: ${ev.code} · Kullanıcı adı: ${a.username}. Dokunup yeni şifrenizi belirleyin.${until ? " Son geçerlilik: " + until : ""}`,
-        url: `personel.html#kod=${ev.code}&u=${encodeURIComponent(a.username)}`, tag: "kod",
-      }));
-    }
-  } else if (ev.type === "son_dakika") {
-    // Son Dakika İzni: yeni onaylanan (veya günü/kişisi değişen) görevlendirmeler → görevlendirilen asistan
-    const oldRecs: any[] = (ev.old && ev.old.records) || [], newRecs: any[] = (ev.new && ev.new.records) || [];
-    const fresh = newRecs.filter((r) => {
-      if (!r || !r.confirmed || !r.sub || !r.date) return false;
-      const o = oldRecs.find((x) => x && x.id === r.id);
-      return !o || !o.confirmed || o.sub !== r.sub || o.date !== r.date || o.place !== r.place;
-    });
-    if (fresh.length) {
-      const { data: all } = await db.from("assistants").select("id, full_name").eq("is_active", true);
-      for (const r of fresh) {
-        const a = (all ?? []).find((x) => lc(x.full_name) === lc(r.sub));
-        if (!a) continue;
-        results.push(await send(db, await subsOf("staff", [a.id]), {
-          title: "Son Dakika İzni görevlendirmesi",
-          body: `${dayText(r.date)} günü ${r.place ? r.place + " " : ""}görevine görevlendirildiniz.`,
-          url: "personel.html", tag: "sondakika-" + r.id,
-        }));
+  } else if (ev.type === "request_code" && ev.request_id && /^\d{4,8}$/.test(String(ev.code ?? ""))) {
+    // Yönetici talebe kod üretti → YALNIZCA talebi oluşturan cihaz (talep kaydındaki abonelik).
+    // Kişinin diğer cihazlarına, diğer kullanıcılara gönderilmez. Kod veritabanına yazılmaz.
+    const { data: r } = await db.from("code_requests").select("id, short_no, status, push_endpoint, push_p256dh, push_auth, assistants(username, is_active)")
+      .eq("id", ev.request_id).maybeSingle();
+    const a = (r as any)?.assistants;
+    if (r && r.status === "code_issued" && r.push_endpoint && r.push_p256dh && r.push_auth && a?.is_active) {
+      const fill = `#kod=${ev.code}&u=${encodeURIComponent(a.username)}`;
+      const payload = {
+        title: "Şifre sıfırlama kodunuz",
+        body: `Kod: ${ev.code} · Kullanıcı adı: ${a.username} · Talep no ${r.short_no}. Dokunup yeni şifrenizi belirleyin.`,
+        url: "personel.html" + fill, fill, tag: "kod-" + r.id,
+      };
+      try {
+        await webpush.sendNotification({ endpoint: r.push_endpoint, keys: { p256dh: r.push_p256dh, auth: r.push_auth } }, JSON.stringify(payload), { TTL: 86400, urgency: "high" });
+        results.push({ ok: 1 });
+      } catch (e) {
+        const code = (e as { statusCode?: number }).statusCode;
+        if (code === 404 || code === 410) await db.from("code_requests").update({ push_endpoint: null, push_p256dh: null, push_auth: null }).eq("id", r.id);
+        console.warn("kod bildirimi gönderilemedi:", code);
+        results.push({ ok: 0 });
       }
+    } else results.push({ ok: 0 });
+  } else if (ev.type === "son_dakika_one" && ev.record_id) {
+    // Son Dakika İzni: yöneticinin "Kullanıcılara Bildirim Gönder" düğmesi → görevlendirilen asistan
+    const { data: row } = await db.from("app_settings").select("value").eq("key", "son_dakika").maybeSingle();
+    const rec = ((row?.value as any)?.records ?? []).find((x: any) => x && x.id === ev.record_id);
+    if (rec && rec.confirmed && rec.sub && rec.date) {
+      const { data: all } = await db.from("assistants").select("id, full_name").eq("is_active", true);
+      const a = (all ?? []).find((x) => lc(x.full_name) === lc(rec.sub));
+      if (!a) results.push({ ok: 0, matched: false });
+      else results.push(await send(db, await subsOf("staff", [a.id]), {
+        title: "Son Dakika İzni görevlendirmesi",
+        body: `${dayText(rec.date)} günü ${rec.place ? rec.place + " " : ""}görevine görevlendirildiniz.`,
+        url: "personel.html", tag: "sondakika-" + rec.id,
+      }));
     }
   }
   return new Response(JSON.stringify({ ok: true, results }), { headers: { "Content-Type": "application/json" } });

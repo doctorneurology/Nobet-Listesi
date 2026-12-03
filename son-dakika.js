@@ -45,11 +45,40 @@
     var c = C.getClient();
     var r = await Promise.all([
       c.from('app_settings').select('*').eq('key', KEY).maybeSingle(),
-      c.from('app_settings').select('*').eq('key', DOCS_KEY).maybeSingle()
+      c.from('app_settings').select('*').eq('key', DOCS_KEY).maybeSingle(),
+      c.from('son_dakika_notices').select('record_id,sent_key') // hangi kayıt için bildirim gönderildi
     ]);
     if (r[0].error) throw r[0].error;
     st.row = r[0].data || null; st.recs = (st.row && st.row.value && st.row.value.records) || [];
     st.docsRow = r[1].data || null; st.docs = (st.docsRow && st.docsRow.value) || {};
+    st.sent = {}; (r[2].data || []).forEach(function (x) { st.sent[x.record_id + '||' + x.sent_key] = true; });
+  }
+  // Bildirim gönderim anahtarı: aynı kişi/gün/görev yeri için bir kez (sunucudaki ile aynı biçim)
+  function sentKey(r) { return [lc(r.sub), r.date, lc(r.place)].join('|').slice(0, 300); }
+  function isSent(r) { return !!(st.sent && st.sent[r.id + '||' + sentKey(r)]); }
+  function notifyBtn(r, i) {
+    if (isSent(r)) return '<button class="btn sd-notify sent" disabled><i class="fas fa-check"></i> Bildirim Gönderildi</button>';
+    if (st.sending === r.id) return '<button class="btn sd-notify" disabled><i class="fas fa-spinner fa-spin"></i> Gönderiliyor…</button>';
+    return '<button class="btn sd-notify" title="Görevlendirilen asistana anlık bildirim gönderir" onclick="SonDakika.notify(' + i + ')"><i class="fas fa-bell"></i> Kullanıcılara Bildirim Gönder</button>';
+  }
+  async function notify(i) {
+    var r = rec(i); if (!r || !r.confirmed || isSent(r) || st.sending) return;
+    if (st.saveT) await saveNow(); else if (st.savingP) await st.savingP; // kayıt sunucuya ulaşmadan gönderilmesin
+    var ok = await C.dialog({ title: 'Bildirim gönderilsin mi?', okText: 'Gönder',
+      message: r.sub + ' adlı asistana bildirim gönderilecek: ' + dayText(r.date) + ' günü ' + (r.place || '') + ' görevine görevlendirildiniz. Bu kayıt için bildirim yalnızca bir kez gönderilebilir.' });
+    if (!ok) return;
+    st.sending = r.id; render();
+    try {
+      var res = await C.callFunction('admin-accounts', { action: 'son_dakika_notify', record_id: r.id });
+      if (res.delivered > 0) { st.sent[r.id + '||' + res.sent_key] = true; toast('Bildirim gönderildi', 'ok'); }
+      else C.dialog({ title: 'Bildirim gönderilemedi', cancelText: null, message: res.reason === 'no_assistant'
+        ? r.sub + ' adı asistan listesinde bulunamadı; bildirim gönderilemedi.'
+        : r.sub + ' adlı asistanın bildirimleri kapalı (bildirime kayıtlı cihazı yok). Kişiye kendiniz haber verin; bildirimleri açtıktan sonra yeniden gönderebilirsiniz.' });
+    } catch (e) {
+      if (/zaten gönderildi/.test(String(e && e.message))) st.sent[r.id + '||' + sentKey(r)] = true;
+      C.dialog({ title: 'Bildirim', message: C.friendlyError(e), cancelText: null });
+    }
+    st.sending = null; render();
   }
   async function writeKey(key, value, rowName) {
     var c = C.getClient(), row = st[rowName];
@@ -71,8 +100,11 @@
   }
   async function saveNow() {
     clearTimeout(st.saveT); st.saveT = null; st.lastSave = Date.now();
-    try { await writeKey(KEY, { records: st.recs, updated_at: new Date().toISOString() }, 'row'); st.lastSave = Date.now(); }
-    catch (e) { C.dialog({ title: 'Kaydedilemedi', message: C.friendlyError(e), cancelText: null }); }
+    var p = (async function () {
+      try { await writeKey(KEY, { records: st.recs, updated_at: new Date().toISOString() }, 'row'); st.lastSave = Date.now(); }
+      catch (e) { C.dialog({ title: 'Kaydedilemedi', message: C.friendlyError(e), cancelText: null }); }
+    })();
+    st.savingP = p; await p; if (st.savingP === p) st.savingP = null;
   }
   // Asistan İstekleri'ndeki izinli (permit) işaretleri: ad → { iso: true }
   async function loadPermits() {
@@ -249,6 +281,7 @@
       '.sd-tog{display:flex;align-items:center;gap:6px;font-size:.78rem;color:#334155;margin:0 0 6px;cursor:pointer}',
       '.sd-act{display:flex;flex-direction:column;gap:6px}',
       '.sd-ok{background:#16a34a;color:#fff;min-width:44px}.sd-ok:disabled{opacity:.4;cursor:not-allowed}',
+      '.sd-notify{background:#2563eb;color:#fff;font-size:.8rem;white-space:nowrap}.sd-notify.sent{background:#dcfce7;color:#166534;border:1px solid #86efac;opacity:1;cursor:default}',
       '.sd-del{background:#fff;color:#dc2626;border:1px solid #fecaca;min-width:44px}',
       '.sd-edit{background:#fff;color:#334155;border:1px solid #cbd5e1;min-width:44px}',
       '.sd-sum{font-size:.9rem;color:#0f172a;line-height:1.5}.sd-sum .k{color:#64748b;font-size:.78rem}.sd-sum b.sub{color:#15803d}',
@@ -282,7 +315,7 @@
       return '<div class="sd-row done"><div class="sd-sum"><i class="fas fa-calendar-day" style="color:#0d9488"></i> <b>' + esc(dayText(r.date)) + '</b> · ' +
         '<span class="k">Görev yeri:</span> <b>' + esc(r.place || '—') + '</b><br>' +
         '<span class="k">İzinli:</span> ' + esc(r.absent) + ' &nbsp;→&nbsp; <span class="k">Yerine görevlendirilen:</span> <b class="sub">' + esc(r.sub) + '</b></div>' +
-        '<div class="sd-act" style="flex-direction:row"><button class="btn sd-edit" title="Düzenle" onclick="SonDakika.edit(' + i + ')"><i class="fas fa-pen"></i></button>' +
+        '<div class="sd-act" style="flex-direction:row;flex-wrap:wrap;justify-content:flex-end">' + notifyBtn(r, i) + '<button class="btn sd-edit" title="Düzenle" onclick="SonDakika.edit(' + i + ')"><i class="fas fa-pen"></i></button>' +
         '<button class="btn sd-del" title="Sil" onclick="SonDakika.del(' + i + ')"><i class="fas fa-trash"></i></button></div></div>';
     }
     var h = '<div class="sd-row">';
@@ -545,7 +578,8 @@
     setDate: function (i, v) { var r = rec(i); if (!r) return; r.date = v || ''; r.sub = ''; render(); saveSoon(); },
     toggleAll: function (i, on) { var r = rec(i); if (!r) return; r.showAll = !!on; render(); saveSoon(); },
     pick: function (i, n) { var r = rec(i); if (!r) return; r.sub = n; render(); saveSoon(); },
-    confirm: function (i) { var r = rec(i); if (!r || !(r.absent && r.place && r.date && r.sub)) return; r.confirmed = true; render(); saveNow(); toast('Kayıt onaylandı', 'ok'); },
+    confirm: function (i) { var r = rec(i); if (!r || !(r.absent && r.place && r.date && r.sub)) return; r.confirmed = true; render(); saveNow(); toast('Kayıt onaylandı; bildirim için "Kullanıcılara Bildirim Gönder"e basın', 'ok'); },
+    notify: notify,
     edit: function (i) { var r = rec(i); if (!r) return; r.confirmed = false; render(); saveSoon(); },
     del: function (i) {
       var r = rec(i); if (!r) return;

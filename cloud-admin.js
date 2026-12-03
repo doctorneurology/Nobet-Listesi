@@ -292,19 +292,22 @@
         c.from('app_settings').select('*').eq('key', 'app_rules').maybeSingle(),
         c.from('app_settings').select('*').eq('key', 'seniority').maybeSingle(),
         c.from('app_settings').select('*').eq('key', 'duty_targets').maybeSingle(),
-        c.from('account_code_requests').select('assistant_id,requested_at') // "Kod İste" ile gelen istekler (okunamazsa yok sayılır)
+        // "Kod İste" talepleri: son 7 gün (okunamazsa yok sayılır)
+        c.from('code_requests').select('id,assistant_id,short_no,status,cancel_reason,has_device,created_at,code_issued_at,code_expires_at,code_delivered,completed_at,cancelled_at')
+          .gt('created_at', new Date(Date.now() - 7 * 864e5).toISOString()).order('created_at', { ascending: false }).limit(50)
       ]);
       var err = r.slice(0, 8).find(function (x) { return x.error; });
       if (err) throw err.error;
       var acc = {}; (r[4].data || []).forEach(function (x) { acc[x.id] = x; });
-      (r[8].data || []).forEach(function (x) { acc[x.assistant_id] = Object.assign({}, acc[x.assistant_id] || {}, { code_requested_at: x.requested_at }); });
+      (r[8].data || []).forEach(function (x) { if (x.status === 'pending' && !reqExpired(x) && !(acc[x.assistant_id] || {}).code_requested_at) acc[x.assistant_id] = Object.assign({}, acc[x.assistant_id] || {}, { code_requested_at: x.created_at }); });
       var d = {
         assistants: (r[0].data || []).map(function (a) { return Object.assign({}, a, acc[a.id] || {}); }),
         special_units: r[1].data || [], work_places: r[2].data || [],
         joker_priority: r[3].data ? r[3].data.value : null, joker_priority_row: r[3].data || null,
         app_rules: r[5].data ? r[5].data.value : null, app_rules_row: r[5].data || null,
         seniority: r[6].data ? r[6].data.value : null, seniority_row: r[6].data || null,
-        duty_targets: r[7].data ? r[7].data.value : null, duty_targets_row: r[7].data || null
+        duty_targets: r[7].data ? r[7].data.value : null, duty_targets_row: r[7].data || null,
+        code_requests: r[8].data || []
       };
       S.defs = d;
       S.lastFetch = Date.now();
@@ -313,6 +316,7 @@
       syncRulesFromCloud(d);
       if (S.status !== 'live') setStatus(S.channel ? 'connecting' : 'cache');
       if (isPanelOpen()) renderPanel();
+      if (S.focusReq) focusCodeRequest();
       pulse();
       ensureMirroredWork();
       seedDutyTargets();
@@ -1026,10 +1030,91 @@
     bindDnD();
   }
 
+  // ---- Şifre kodu talepleri ("Kod İste"): Bekliyor → Kod Üretildi → Tamamlandı / İptal Edildi
+  var REQ_TTL_MS = 24 * 3600e3;
+  function reqExpired(q) { return (q.status === 'pending' || q.status === 'code_issued') && Date.now() - new Date(q.created_at).getTime() > REQ_TTL_MS; }
+  function reqStatus(q) {
+    if (reqExpired(q)) return '<span class="nc-badge gray">Süresi doldu</span>';
+    if (q.status === 'pending') return '<span class="nc-badge amber">Bekliyor</span>';
+    if (q.status === 'code_issued') return '<span class="nc-badge blue">Kod Üretildi' + (q.code_delivered ? ' · cihaza gönderildi' : '') + '</span>';
+    if (q.status === 'completed') return '<span class="nc-badge green">Tamamlandı</span>';
+    return '<span class="nc-badge gray" title="' + esc(q.cancel_reason || '') + '">İptal Edildi</span>';
+  }
+  function codeRequestsHtml() {
+    var list = (S.defs && S.defs.code_requests) || [];
+    if (!list.length) return '';
+    var open = list.filter(function (q) { return (q.status === 'pending' || q.status === 'code_issued') && !reqExpired(q); }).length;
+    if (!open && !S.showReqHistory) {
+      return '<div class="nc-toolbar"><button class="btn btn-ghost nc-ghost" onclick="NobetCloud.toggleReqHistory()"><i class="fas fa-key"></i> Kod Talepleri (son 7 gün: ' + list.length + ')</button></div>';
+    }
+    var shown = S.showReqHistory ? list : list.filter(function (q) { return (q.status === 'pending' || q.status === 'code_issued') && !reqExpired(q); });
+    var h = '<div class="nc-subbox" id="ncCodeReqs" style="margin-bottom:10px"><h3 class="nc-h3" style="margin-top:0"><i class="fas fa-key" style="color:#b91c1c"></i> Kod Talepleri' +
+      (open ? ' <span class="nc-count">' + open + '</span>' : '') +
+      ' <button class="btn btn-ghost nc-ghost" style="float:right;padding:3px 10px;font-size:.78rem" onclick="NobetCloud.toggleReqHistory()">' + (S.showReqHistory ? 'Yalnızca açık talepler' : 'Geçmişi göster') + '</button></h3>' +
+      '<p class="nc-hint"><i class="fas fa-shield-alt"></i> Kod yalnızca talebi oluşturan cihaza gönderilir. Kod üretmeden önce talep numarasını kişiyle doğrulayın.</p>';
+    if (!shown.length) h += '<div class="nc-empty">Açık talep yok.</div>';
+    shown.forEach(function (q) {
+      var a = findAs(q.assistant_id) || {}, live = (q.status === 'pending' || q.status === 'code_issued') && !reqExpired(q);
+      h += '<div class="nc-item" id="ncCR-' + q.id + '"><span class="nc-name">' + esc(a.full_name || '?') + (a.username ? '<small>@' + esc(a.username) + '</small>' : '') + '</span>' +
+        '<span class="nc-muted" style="font-size:.8rem">' + esc(C.fmtDateTime(q.created_at)) + ' · Talep no <b>' + esc(q.short_no) + '</b> · ' +
+        (q.has_device ? '<i class="fas fa-bell" title="Talep eden cihaz bildirim alabiliyor"></i>' : '<i class="fas fa-bell-slash" title="Talep eden cihaz bildirim alamıyor; kod size gösterilir"></i>') + '</span>' + reqStatus(q) +
+        (live ? '<span class="nc-btns"><button class="btn btn-primary" style="padding:5px 10px;font-size:.8rem" onclick="NobetCloud.issueReqCode(\'' + q.id + '\')"><i class="fas fa-paper-plane"></i> ' + (q.status === 'code_issued' ? 'Yeniden Kod Üret' : 'Kod Üret ve Gönder') + '</button>' +
+          '<button class="btn btn-ghost nc-ghost" style="padding:5px 10px;font-size:.8rem" onclick="NobetCloud.cancelReq(\'' + q.id + '\')">İptal</button></span>' : '') +
+        '</div>';
+    });
+    return h + '</div>';
+  }
+  function findReq(id) { return ((S.defs && S.defs.code_requests) || []).find(function (q) { return q.id === id; }); }
+  function issueReqCode(id) {
+    var q = findReq(id); if (!q) return;
+    var a = findAs(q.assistant_id) || {};
+    confirmBox('Kod Üret ve Gönder', (a.full_name || '?') + ' (@' + (a.username || '?') + ') için tek kullanımlık kod üretilecek ve YALNIZCA bu talebi oluşturan cihaza bildirim olarak gönderilecek. ' +
+      'Talep no: ' + q.short_no + '. Talebin gerçekten bu kişiye ait olduğunu (kişinin ekranındaki talep numarasıyla) doğruladıysanız devam edin.' +
+      (q.has_device ? '' : ' Bu cihaz bildirim alamıyor; kod size gösterilecek, kişiye kendiniz iletin.'), async function () {
+      try {
+        var r = await C.callFunction('admin-accounts', { action: 'issue_request_code', request_id: id });
+        if (r.delivered) alertBox('Kod gönderildi', 'Kod yalnızca talebi oluşturan cihaza bildirim olarak gönderildi (talep no ' + r.short_no + '). Kod size gösterilmez; son geçerlilik: ' + C.fmtDateTime(r.expires_at) + '.');
+        else showCodes([r], 'Şifre Kodu (cihaza ulaşılamadı)');
+      } catch (e) { alertBox('Kod üretilemedi', C.friendlyError(e)); }
+      fetchDefinitions();
+    });
+  }
+  function cancelReq(id) {
+    var q = findReq(id); if (!q) return;
+    confirmBox('Talebi İptal Et', 'Talep no ' + q.short_no + ' iptal edilecek. Bu talep için üretilmiş kod varsa geçersiz olur. Devam edilsin mi?', async function () {
+      try { await C.callFunction('admin-accounts', { action: 'cancel_code_request', request_id: id }); toast('Talep iptal edildi', 'ok'); }
+      catch (e) { alertBox('İptal edilemedi', C.friendlyError(e)); }
+      fetchDefinitions();
+    });
+  }
+  // Yönetici bildirimine dokununca: Admin Paneli → Asistanlar → ilgili talep
+  function focusCodeRequest() {
+    var id = S.focusReq; S.focusReq = null; if (!id) return;
+    if (!S.isAdmin) return;
+    openAdminPanel('assistants');
+    setTimeout(function () {
+      var el = document.getElementById('ncCR-' + id) || document.getElementById('ncCodeReqs');
+      if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.style.outline = '3px solid #f59e0b'; setTimeout(function () { el.style.outline = ''; }, 4000); }
+      else toast('Talep bulunamadı (kapanmış olabilir)', 'warn');
+    }, 120);
+  }
+  function takeReqHash(h) {
+    var m = /^#kod-talebi=([0-9a-f-]{36})$/i.exec(h || '');
+    if (!m) return false;
+    S.focusReq = m[1];
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+    return true;
+  }
+  if (takeReqHash(location.hash)) { /* tanımlar yüklenince açılır */ }
+  window.addEventListener('hashchange', function () { if (takeReqHash(location.hash)) fetchDefinitions(); });
+  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', function (e) {
+    if (e.data && e.data.type === 'nav-hash' && takeReqHash(e.data.hash)) fetchDefinitions();
+  });
+
   // ---- Asistanlar
   function accountBadge(a) {
     if (!a.is_active) return '<span class="nc-badge gray">Pasif</span>';
-    if (a.code_requested_at) return '<span class="nc-badge red" title="' + esc(C.fmtDateTime(a.code_requested_at)) + ' · Satırdaki anahtar simgesiyle kod üretin">Kod istedi</span>';
+    if (a.code_requested_at) return '<span class="nc-badge red" title="' + esc(C.fmtDateTime(a.code_requested_at)) + ' · Yukarıdaki Kod Talepleri bölümünden kod üretin">Kod istedi</span>';
     if (a.account_status === 'active') return '<span class="nc-badge green" title="Kullanıcı adı: ' + esc(a.username) + '">Hesap aktif</span>';
     if (a.account_status === 'pending') return '<span class="nc-badge amber">Aktivasyon bekliyor</span>';
     return '<span class="nc-badge gray">Hesap yok</span>';
@@ -1051,6 +1136,7 @@
       h += '<div class="nc-toolbar nc-subbox"><button class="btn btn-primary" onclick="NobetCloud.bulkActivation()" ' + (noAccount ? '' : 'disabled') + '><i class="fas fa-id-card"></i> Hesabı olmayanlara aktivasyon kodu üret (' + noAccount + ')</button>' +
         '<button class="btn btn-primary" onclick="NobetCloud.allCodes()" ' + (act.length ? '' : 'disabled') + ' title="Hesabı olmayanlara aktivasyon kodu, hesabı olanlara şifre sıfırlama kodu"><i class="fas fa-users"></i> Tüm personele kod üret (' + act.length + ')</button></div>';
     }
+    h += codeRequestsHtml();
     // Aktif asistan listesi açılır düğmenin içinde (panel sade kalsın); açık/kapalı durumu oturum boyunca korunur
     // Pasif asistanlar da aynı biçimde açılır kutuda; iki düğme yan yana
     h += '<div class="nc-toolbar"><button class="btn btn-dark" onclick="NobetCloud.toggleActiveList()"><i class="fas ' + (S.showActive ? 'fa-chevron-up' : 'fa-chevron-down') + '"></i> Aktif Asistanlar <span class="nc-count" style="background:#fff;color:#0f172a">' + act.length + '</span></button>' +
@@ -1220,10 +1306,6 @@
       '<div class="modal-header"><h2><i class="fas fa-id-card" style="color:var(--primary)"></i> ' + esc(title) + '</h2><span class="close-modal" onclick="NobetCloud.close(\'ncCodesModal\')">&times;</span></div>' +
       '<div class="nc-warn"><i class="fas fa-exclamation-triangle"></i> Kodlar güvenlik nedeniyle <b>yalnızca şimdi</b> gösterilir ve sunucuda okunamaz biçimde saklanır. Her kod tek kullanımlıktır. Kodu kişiye özel iletin (toplu gruplara yazmayın).</div>' +
       '<p>Giriş adresi: <b>' + esc(url) + '</b> → "Aktivasyon / Şifre Belirleme"</p>' +
-      // Tek kişiye üretilen kod bildirimle de gönderildiyse sonucu söylenir
-      (ok.length === 1 && typeof ok[0].pushed === 'number' ? (ok[0].pushed > 0
-        ? '<div class="nc-warn" style="background:#dcfce7;border-color:#86efac;color:#166534"><i class="fas fa-bell"></i> Kod, kişinin telefonuna bildirim olarak gönderildi. Ayrıca iletmenize gerek yok.</div>'
-        : '<div class="nc-warn"><i class="fas fa-bell-slash"></i> Kişinin bildirimleri kapalı olduğu için kod gönderilemedi. Kodu kişiye kendiniz iletin.</div>') : '') +
       (ok.length ? '<table class="nc-table"><thead><tr><th>Asistan</th><th>Kullanıcı adı</th><th>Kod</th><th>Son geçerlilik</th></tr></thead><tbody>' +
         ok.map(function (r) { return '<tr><td>' + esc(r.full_name) + '</td><td><code>' + esc(r.username) + '</code></td><td><code class="nc-code">' + esc(r.code) + '</code></td><td>' + esc(C.fmtDateTime(r.expires_at)) + '</td></tr>'; }).join('') + '</tbody></table>' : '') +
       (bad.length ? '<p class="nc-muted">Atlananlar: ' + bad.map(function (r) { return esc(r.full_name) + ' (' + esc(r.error) + ')'; }).join(', ') + '</p>' : '') +
@@ -1327,11 +1409,11 @@
     var a = findAs(id); if (!a) return;
     var isActiveAcc = a.account_status === 'active';
     confirmBox(isActiveAcc ? 'Şifre Sıfırlama' : 'Aktivasyon Kodu',
-      a.full_name + (isActiveAcc ? ' için 24 saat geçerli tek kullanımlık şifre sıfırlama kodu üretilecek. Mevcut şifresi kişi yeni şifre belirleyene kadar çalışmaya devam eder.' : ' için 72 saat geçerli aktivasyon kodu üretilecek.') + ' Kişinin bildirimleri açıksa kod telefonuna bildirim olarak da gönderilir. Devam edilsin mi?',
+      a.full_name + (isActiveAcc ? ' için 24 saat geçerli tek kullanımlık şifre sıfırlama kodu üretilecek. Mevcut şifresi kişi yeni şifre belirleyene kadar çalışmaya devam eder.' : ' için 72 saat geçerli aktivasyon kodu üretilecek.') + ' Devam edilsin mi?',
       async function () {
         try {
-          var r = isActiveAcc ? await C.callFunction('admin-accounts', { action: 'issue_reset', assistant_id: id, notify: true })
-                              : (await C.callFunction('admin-accounts', { action: 'issue_activation', assistant_ids: [id], notify: true })).results[0];
+          var r = isActiveAcc ? await C.callFunction('admin-accounts', { action: 'issue_reset', assistant_id: id })
+                              : (await C.callFunction('admin-accounts', { action: 'issue_activation', assistant_ids: [id] })).results[0];
           showCodes([r], isActiveAcc ? 'Şifre Sıfırlama Kodu' : 'Aktivasyon Kodu');
         } catch (e) { alertBox('Kod üretilemedi', C.friendlyError(e)); }
         fetchDefinitions();
@@ -1580,7 +1662,7 @@
   }
 
   // ---- denetim kaydı
-  var ACTION_TR = { INSERT: 'Eklendi', UPDATE: 'Güncellendi', DELETE: 'Silindi', deactivate: 'Pasife alındı', activate: 'Aktifleştirildi', issue_activation: 'Aktivasyon kodu', issue_reset: 'Sıfırlama kodu', set_username: 'Kullanıcı adı', delete_assistant: 'Asistan silindi', remove_account: 'Hesap kaldırıldı', redeem_activation: 'Hesap etkinleştirildi', redeem_reset: 'Şifre yenilendi', code_request: 'Kod isteği' };
+  var ACTION_TR = { INSERT: 'Eklendi', UPDATE: 'Güncellendi', DELETE: 'Silindi', deactivate: 'Pasife alındı', activate: 'Aktifleştirildi', issue_activation: 'Aktivasyon kodu', issue_reset: 'Sıfırlama kodu', set_username: 'Kullanıcı adı', delete_assistant: 'Asistan silindi', remove_account: 'Hesap kaldırıldı', redeem_activation: 'Hesap etkinleştirildi', redeem_reset: 'Şifre yenilendi', code_request: 'Kod talebi', cancel_code_request: 'Kod talebi iptal', son_dakika_notify: 'Son Dakika bildirimi' };
   var TABLE_TR = { assistants: 'Asistan', special_units: 'Özellikli birim', work_places: 'Görev yeri', app_settings: 'Ayar', request_periods: 'Dönem', app_admins: 'Yönetici', accounts: 'Hesap' };
   async function loadAudit() {
     var r = await C.getClient().from('audit_log').select('at,table_name,action,row_id,new_data,old_data').order('at', { ascending: false }).limit(60);
@@ -2266,7 +2348,7 @@
       '.nc-name{font-weight:600;color:#0f172a;display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}.nc-name small{font-weight:400;color:#64748b;font-size:.75rem}',
       '.nc-lock{color:#94a3b8;font-size:.75rem}',
       '.nc-rank{font-weight:800;color:var(--primary,#0f172a);width:22px;text-align:center}',
-      '.nc-badge{font-size:.72rem;font-weight:700;border-radius:10px;padding:2px 8px;white-space:nowrap}.nc-badge.green{background:#dcfce7;color:#166534}.nc-badge.amber{background:#fef3c7;color:#92400e}.nc-badge.gray{background:#e2e8f0;color:#475569}.nc-badge.red{background:#fee2e2;color:#b91c1c}',
+      '.nc-badge{font-size:.72rem;font-weight:700;border-radius:10px;padding:2px 8px;white-space:nowrap}.nc-badge.green{background:#dcfce7;color:#166534}.nc-badge.amber{background:#fef3c7;color:#92400e}.nc-badge.gray{background:#e2e8f0;color:#475569}.nc-badge.red{background:#fee2e2;color:#b91c1c}.nc-badge.blue{background:#dbeafe;color:#1e40af}',
       '.nc-empty{padding:14px;text-align:center;color:#64748b;font-size:.85rem;background:#f8fafc;border-radius:8px}',
       '.nc-import,.nc-info,.nc-warn{background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:12px 14px;margin-bottom:12px;font-size:.85rem;color:#1e3a8a}',
       '.nc-warn{background:#fffbeb;border-color:#fcd34d;color:#92400e}.nc-import p{margin:6px 0}',
@@ -2358,6 +2440,8 @@
     impPrio: function (on) { S.impPrio = !!on; if (S._impRender) S._impRender(); },
     impChoice: function (key, val) { S.impChoices = S.impChoices || {}; S.impChoices[key] = val; if (S._impRender) S._impRender(); },
     toggleCodes: function () { S.showCodeBtns = !S.showCodeBtns; renderPanel(); },
+    toggleReqHistory: function () { S.showReqHistory = !S.showReqHistory; renderPanel(); },
+    issueReqCode: issueReqCode, cancelReq: cancelReq,
     rulesAdd: rulesAdd, rulesMove: rulesMove, rulesDel: rulesDel, rulesJoker: rulesJoker,
     copyStaffUrl: function () {
       var url = new URL("personel.html", location.href).href;

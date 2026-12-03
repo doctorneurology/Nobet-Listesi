@@ -281,6 +281,20 @@
       if (r.error) throw r.error;
       return true;
     },
+    // Oturum açmadan (Şifremi unuttum) bu cihazın push aboneliğini döndürür; veritabanına kaydetmez.
+    // Abonelik sunucuda yalnızca o kod talebine bağlanır. Desteklenmez / izin yoksa null.
+    deviceSub: async function () {
+      try {
+        if (!push.supported() || (push.isIos() && !push.isStandalone())) return null;
+        var perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+        if (perm !== 'granted') return null;
+        var reg = await navigator.serviceWorker.register('sw.js');
+        await navigator.serviceWorker.ready;
+        var sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(cfg.vapidPublicKey) }));
+        var j = sub.toJSON();
+        return { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth };
+      } catch (e) { return null; }
+    },
     disable: async function (role) {
       var sub = await push.currentSub(); if (!sub) return;
       var r = await getClient().rpc('push_unsubscribe', { p_endpoint: sub.endpoint, p_role: role });
