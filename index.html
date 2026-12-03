@@ -18,10 +18,10 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <!-- Supabase (merkezi tanımlar + Asistan İstek Mesajları). Bağlantı yoksa uygulama yerel kayıtlarla çalışmaya devam eder. -->
     <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-    <script defer src="config.js?v=20261203i"></script>
-    <script defer src="cloud-core.js?v=20261203i"></script>
-    <script defer src="cloud-admin.js?v=20261203i"></script>
-    <script defer src="son-dakika.js?v=20261203i"></script>
+    <script defer src="config.js?v=20261203j"></script>
+    <script defer src="cloud-core.js?v=20261203j"></script>
+    <script defer src="cloud-admin.js?v=20261203j"></script>
+    <script defer src="son-dakika.js?v=20261203j"></script>
 
     <style>
 /* Becayiş Tablosunda Tarih Sütununu Genişletme */
@@ -2359,6 +2359,36 @@ window.addEventListener('DOMContentLoaded', () => {
         return placesChanged || jokersChanged;
     };
 
+    // ===== Admin Paneli asistan listesi ↔ 2. Asistanlar (anlık, her cihazda) =====
+    // Admin'de eklenen asistan bu tabloya eklenir, Admin'den silinen bu tablodan çıkarılır.
+    window.__nobetRoster = {
+        apply: function (ch) {
+            const L = x => String(x || '').trim().toLocaleLowerCase('tr-TR');
+            let changed = false;
+            (ch.removed || []).forEach(n => {
+                const d = docs.find(x => L(x.name) === L(n)); if (!d) return;
+                docs = docs.filter(x => x !== d);
+                constraints = constraints.filter(c => c.p1 !== d.name && c.p2 !== d.name);
+                changed = true;
+            });
+            (ch.added || []).forEach(n => {
+                if (!n || docs.some(x => L(x.name) === L(n))) return;
+                const targets = {}; activePlaces.forEach(p => targets[p] = { w: 0, e: 0 }); targets['Refakatçi'] = { w: 0, e: 0 };
+                docs.push({ id: Date.now() + Math.random(), name: n, targets: targets, allowed: [], avail: {} });
+                changed = true;
+            });
+            if (!changed) return false;
+            try { renderTableRows(); updVal(); invalidateResults(); syncAllDropdowns(); renderConstraintList(); renderSuggestedConstraintPairs(); } catch (e) { console.warn(e); }
+            saveData();
+            return true;
+        }
+    };
+    // 2. Asistanlar'dan çıkarma onayı: kişi Admin Paneli'nde kayıtlıysa oradan da kalıcı olarak silinir
+    function docDelMsg(name) {
+        const inAdmin = window.NobetCloud && typeof window.NobetCloud.isCloudAssistant === 'function' && window.NobetCloud.isCloudAssistant(name);
+        return inAdmin ? name + " listeden çıkarılacak ve Admin Paneli'nden de kalıcı olarak silinecek (personel hesabı ve gönderdiği istekler dahil). Bu işlem geri alınamaz. Devam edilsin mi?"
+                       : name + ' listeden çıkarılsın mı?';
+    }
     window.__nobetApplyDefinitions = function (defs) {
         if (!defs) return;
         backupBeforeFirstCloudApply();
@@ -3569,7 +3599,7 @@ function initFridayTooltips() {
                 cfg += `<div class="unit-config-ref ${act}"><label class="lbl-check"><input type="checkbox" ${allowed?'checked':''} onchange="toggleUnit(${d.id},'Refakatçi')">Refakatçi</label><div class="quota-group"><span class="q-label-top">Hİ</span><input type="number" class="mini-inp" value="${d.targets['Refakatçi'].w||0}" min="0" ${dis} oninput="updQ(${d.id},'Refakatçi','w',this)"></div><div class="quota-group"><span class="q-label-top">HS</span><input type="number" class="mini-inp" value="${d.targets['Refakatçi'].e||0}" min="0" ${dis} oninput="updQ(${d.id},'Refakatçi','e',this)"></div></div>`; 
             }
             cfg += '</div>';
-            tr.innerHTML = `<td style="text-align:center;"><i class="fas fa-bars drag-handle" draggable="true"></i></td><td style="font-weight:600">${escHtml(d.name)}</td><td>${cfg}</td><td><button class="btn btn-ghost btn-danger" onclick="confirmAction('Sil', '${jsq(d.name)} listeden çıkarılsın mı?', () => delDoc(${d.id}))"><i class="fas fa-trash"></i></button></td>`;
+            tr.innerHTML = `<td style="text-align:center;"><i class="fas fa-bars drag-handle" draggable="true"></i></td><td style="font-weight:600">${escHtml(d.name)}</td><td>${cfg}</td><td><button class="btn btn-ghost btn-danger" onclick="confirmAction('Sil', docDelMsg('${jsq(d.name)}'), () => delDoc(${d.id}))"><i class="fas fa-trash"></i></button></td>`;
             tr.querySelector('.drag-handle').addEventListener('dragstart', handleDragStart); tr.querySelector('.drag-handle').addEventListener('dragend', handleDragEnd); if(tbody) tbody.appendChild(tr);
         });
     }

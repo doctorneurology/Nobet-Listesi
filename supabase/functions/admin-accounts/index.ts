@@ -369,14 +369,19 @@ Deno.serve(async (req) => {
       case "delete_assistant": {
         const a = await getAssistant(svc, body.assistant_id);
         const { count } = await svc.from("request_messages").select("id", { count: "exact", head: true }).eq("assistant_id", a.id);
-        if ((count ?? 0) > 0) throw new HttpError(409, "Bu asistanın kayıtlı mesajları var. Geçmişi korumak için silmek yerine pasife alın.");
+        // with_messages: kullanıcı onayıyla istek geçmişi de silinir (kullanıcı kararı 2026-12-03; geri alınamaz)
+        if ((count ?? 0) > 0 && body.with_messages !== true) throw new HttpError(409, "Bu asistanın kayıtlı mesajları var. Geçmişi korumak için silmek yerine pasife alın.");
+        if ((count ?? 0) > 0) {
+          const { error: me } = await svc.from("request_messages").delete().eq("assistant_id", a.id);
+          if (me) throw new HttpError(500, "İstek geçmişi silinemedi.");
+        }
         if (a.auth_user_id) {
           const { error } = await svc.auth.admin.deleteUser(a.auth_user_id);
           if (error && !/not found/i.test(error.message)) throw new HttpError(500, "Hesap silinemedi.");
         }
         const { error } = await svc.from("assistants").delete().eq("id", a.id);
         if (error) throw new HttpError(500, "Asistan silinemedi.");
-        await audit(svc, actor, "delete_assistant", a.id, { full_name: a.full_name });
+        await audit(svc, actor, "delete_assistant", a.id, { full_name: a.full_name, messages_deleted: count ?? 0 });
         return json(req, { deleted: a.id });
       }
 

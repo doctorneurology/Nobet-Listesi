@@ -214,6 +214,52 @@
     if (added.length) { toast(added.length + ' yeni tanım Admin Paneli ile eşleştirildi: ' + added.join(', '), 'ok'); await fetchDefinitions(); }
   }
 
+
+  // ---- Admin asistan listesi ↔ 2. Asistanlar (anlık; her cihazda, mobilde de)
+  // Son görülen asistan listesi bu tarayıcıda tutulur; sunucudan gelen her yeni listede fark 2. Asistanlar'a işlenir:
+  // Admin'de eklenen (aktif) asistan tabloya eklenir, Admin'den silinen tablodan çıkarılır.
+  var AS_SNAP_KEY = 'nobetAsSnapshot';
+  function syncRosterFromCloud(d) {
+    if (!(d.assistants || []).length) return; // boş liste (bağlantı/yetki sorunu) tabloyu boşaltmasın
+    var now = {}; d.assistants.forEach(function (a) { now[a.id] = { n: a.full_name, a: !!a.is_active }; });
+    var prev = null; try { prev = JSON.parse(localStorage.getItem(AS_SNAP_KEY) || 'null'); } catch (e) {}
+    try { localStorage.setItem(AS_SNAP_KEY, JSON.stringify(now)); } catch (e) {}
+    if (!prev || !window.__nobetRoster) return; // ilk açılışta yalnızca kaydedilir
+    var added = [], removed = [];
+    Object.keys(now).forEach(function (id) { if (!prev[id] && now[id].a) added.push(now[id].n); });
+    Object.keys(prev).forEach(function (id) { if (!now[id]) removed.push(prev[id].n); });
+    if (!added.length && !removed.length) return;
+    var apply = function (add, rem) {
+      try {
+        if (!window.__nobetRoster.apply({ added: add, removed: rem })) return;
+        var parts = [];
+        if (add.length) parts.push('eklendi: ' + add.join(', '));
+        if (rem.length) parts.push('çıkarıldı: ' + rem.join(', '));
+        toast('2. Asistanlar güncellendi (Admin Paneli) — ' + parts.join('; '), 'ok');
+      } catch (e) { console.warn('2. Asistanlar güncellenemedi:', e); }
+    };
+    // Aynı anda 3'ten fazla kişi çıkacaksa önce sorulur
+    if (removed.length > 3) {
+      if (added.length) apply(added, []);
+      C.dialog({ title: 'Admin Paneli\'nden silinen asistanlar', okText: '2. Asistanlar\'dan çıkar', cancelText: 'Dokunma',
+        message: removed.length + ' asistan Admin Paneli\'nden silinmiş: ' + removed.join(', ') + '. Bunlar 2. Asistanlar tablosundan da çıkarılsın mı?' })
+        .then(function (ok) { if (ok) apply([], removed); });
+      return;
+    }
+    apply(added, removed);
+  }
+  function cloudAssistantByName(name) { return ((S.defs && S.defs.assistants) || []).find(function (a) { return lc(a.full_name) === lc(name); }); }
+  // 2. Asistanlar'dan çıkarılan kişi (onay penceresinde bildirildiği gibi) Admin Paneli'nden de silinir
+  async function cloudDeleteFromApp(name) {
+    var a = cloudAssistantByName(name); if (!a) return;
+    if (!S.isAdmin) { toast(name + ' Admin Paneli\'nden silinemedi: yönetici girişi gerekli', 'warn'); return; }
+    try {
+      await C.callFunction('admin-accounts', { action: 'delete_assistant', assistant_id: a.id, with_messages: true });
+      toast(name + ' Admin Paneli\'nden de silindi', 'ok');
+    } catch (e) { alertBox('Admin Paneli\'nden silinemedi', name + ': ' + C.friendlyError(e)); }
+    fetchDefinitions();
+  }
+
   // Uygulamanın kendi "ekle" pencereleri çalışmaya devam eder; eklenen ad Supabase'e de yazılır
   function hookLocalAdders() {
     var titleCase = typeof window.titleCase === 'function' ? window.titleCase : function (s) { return s; };
@@ -225,6 +271,13 @@
       var el = $('newSpecialUnitName'); var n = el ? titleCase(el.value.trim()) : '';
       return n ? { table: 'special_units', name: n, alsoWork: true } : null;
     });
+    var origDelDoc = window.delDoc;
+    if (typeof origDelDoc === 'function') window.delDoc = function (id) {
+      var d = (typeof docs !== 'undefined' && Array.isArray(docs)) ? docs.find(function (x) { return x.id === id; }) : null;
+      var out = origDelDoc.apply(this, arguments);
+      if (d) cloudDeleteFromApp(d.name);
+      return out;
+    };
     var origDel = window.deleteSpecialUnit;
     if (typeof origDel === 'function') window.deleteSpecialUnit = function (name) { var out = origDel.apply(this, arguments); cloudDeleteSpecialFromApp(name); return out; };
     wrap('saveNewWorkplaceUnit', function () {
@@ -313,6 +366,7 @@
       S.lastFetch = Date.now();
       cacheWrite(minimalCache(d));
       applyDefinitions(d);
+      syncRosterFromCloud(d);
       syncRulesFromCloud(d);
       if (S.status !== 'live') setStatus(S.channel ? 'connecting' : 'cache');
       if (isPanelOpen()) renderPanel();
@@ -1439,7 +1493,15 @@
           if (!r.data || !r.data.length) throw new Error('Bu asistanın personel hesabı var. Hesabı olan asistanı silmek için yönetici girişi gerekir; isterseniz pasife alın.');
         }
         toast('Silindi', 'ok');
-      } catch (e) { alertBox('Silinemedi', C.friendlyError(e)); }
+      } catch (e) {
+        if (S.isAdmin && /kayıtlı mesajları var/.test(String(e && e.message))) {
+          confirmBox('İstek Geçmişiyle Birlikte Sil', a.full_name + ' adlı asistanın gönderdiği istekler var. Asistan, hesabı ve tüm istek geçmişiyle birlikte kalıcı olarak silinecek; bu işlem geri alınamaz. Devam edilsin mi?', async function () {
+            try { await C.callFunction('admin-accounts', { action: 'delete_assistant', assistant_id: id, with_messages: true }); toast('Silindi', 'ok'); }
+            catch (e2) { alertBox('Silinemedi', C.friendlyError(e2)); }
+            await fetchDefinitions();
+          });
+        } else alertBox('Silinemedi', C.friendlyError(e));
+      }
       await fetchDefinitions();
     });
   }
@@ -2714,6 +2776,7 @@
     senRow: senRow, senMerge: senMerge,
     senSplit: function (i) { var o = seniorityState().order; if (o[i]) senSplit(o[i]); },
     adm: adm,
+    isCloudAssistant: function (name) { return !!cloudAssistantByName(name); },
     toggleReqHistory: function () { S.showReqHistory = !S.showReqHistory; renderPanel(); },
     issueReqCode: issueReqCode, cancelReq: cancelReq,
     rulesAdd: rulesAdd, rulesMove: rulesMove, rulesDel: rulesDel, rulesJoker: rulesJoker,
