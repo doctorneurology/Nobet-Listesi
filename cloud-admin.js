@@ -1091,6 +1091,8 @@
   function focusCodeRequest() {
     var id = S.focusReq; S.focusReq = null; if (!id) return;
     if (!S.isAdmin) return;
+    var q = findReq(id);
+    if (q && !((q.status === 'pending' || q.status === 'code_issued') && !reqExpired(q))) S.showReqHistory = true; // kapanmış talep de görünsün
     openAdminPanel('assistants');
     setTimeout(function () {
       var el = document.getElementById('ncCR-' + id) || document.getElementById('ncCodeReqs');
