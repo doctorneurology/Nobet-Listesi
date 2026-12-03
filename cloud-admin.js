@@ -1285,14 +1285,14 @@
         '<button class="btn btn-primary" onclick="NobetCloud.bulkActivation()" ' + (noAccount ? '' : 'disabled') + ' title="Hesabı olmayan asistanlara aktivasyon kodu"><i class="fas fa-id-card"></i> Kodu olmayanlara kod üret (' + noAccount + ')</button></div>' +
         (codeRequestsHtml() || '<p class="nc-hint" style="margin:6px 0 0"><i class="fas fa-key"></i> Son 7 günde kod talebi yok.</p>') + '</div>';
     }
-    // Asistan listesi: aktif ve pasif tüm asistanlar tek listede; ekleme kutusu ve kıdem düzenleme bu alanda
-    h += '<div class="nc-toolbar"><button class="btn btn-dark" onclick="NobetCloud.toggleAsList()"><i class="fas ' + (S.showAsList ? 'fa-chevron-up' : 'fa-chevron-down') + '"></i> Asistan Listesi <span class="nc-count" style="background:#fff;color:#0f172a">' + list.length + '</span></button></div>';
+    // Asistan listesi (aktif ve pasif tek listede, ekleme kutusu içinde) ve yanında Kıdem Düzenle
+    h += '<div class="nc-toolbar"><button class="btn btn-dark" onclick="NobetCloud.toggleAsList()"><i class="fas ' + (S.showAsList ? 'fa-chevron-up' : 'fa-chevron-down') + '"></i> Asistan Listesi <span class="nc-count" style="background:#fff;color:#0f172a">' + list.length + '</span></button>' +
+      '<button class="btn btn-dark" onclick="NobetCloud.toggleSeniority()"><i class="fas ' + (S.showSeniority ? 'fa-chevron-up' : 'fa-sort-amount-down') + '"></i> Kıdem Düzenle</button></div>';
+    if (S.showSeniority) h += '<div class="nc-subbox" style="margin-bottom:10px"><h3 class="nc-h3" style="margin-top:0">Kıdem Sırası</h3>' + renderSeniority() + '</div>';
     if (S.showAsList) {
       h += '<div class="nc-subbox">' +
         '<div class="nc-toolbar"><input class="nc-input" id="ncNewAsName" placeholder="Ad Soyad yazıp Ekle\'ye basın" onkeydown="if(event.key===\'Enter\')NobetCloud.addAssistant()">' +
-        '<button class="btn btn-success" onclick="NobetCloud.addAssistant()"><i class="fas fa-plus"></i> Ekle</button>' +
-        '<button class="btn btn-dark" onclick="NobetCloud.toggleSeniority()"><i class="fas ' + (S.showSeniority ? 'fa-chevron-up' : 'fa-sort-amount-down') + '"></i> Kıdem Düzenle</button></div>';
-      if (S.showSeniority) h += '<h3 class="nc-h3">Kıdem Sırası</h3>' + renderSeniority();
+        '<button class="btn btn-success" onclick="NobetCloud.addAssistant()"><i class="fas fa-plus"></i> Ekle</button></div>';
       h += '<p class="nc-hint"><i class="fas fa-arrows-alt-v"></i> Aktif asistanların sırasını satırı tutup sürükleyerek veya oklarla değiştirin. Bu sıra "Asistan Seç" ekranında kullanılır. Pasif asistanlar listenin sonunda belirtilir.</p>' +
         '<div class="nc-list" data-dnd="assistants">' + act.map(function (a, i) { return assistantRow(a, i, act.length); }).join('') + '</div>' +
         (pas.length ? '<div class="nc-list" style="margin-top:6px">' + pas.map(function (a) { return assistantRow(a, -1, 0); }).join('') + '</div>' : '') +
