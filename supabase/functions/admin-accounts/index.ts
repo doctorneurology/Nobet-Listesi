@@ -131,7 +131,7 @@ async function cancelRequest(svc: Admin, actor: string | null, requestId: unknow
   return { ok: true };
 }
 
-// Son Dakika İzni: onaylı kayıt için görevlendirilen asistana bildirim (yönetici düğmesiyle, kayıt başına bir kez)
+// Son Dakika İzni: onaylı kayıt için görevlendirilen asistana bildirim (yönetici düğmesiyle; tekrar gönderilebilir)
 const lcTr = (s: unknown) => String(s ?? "").trim().replace(/\s+/g, " ").toLocaleLowerCase("tr-TR");
 async function sonDakikaNotify(svc: Admin, actor: string | null, recordId: unknown) {
   if (typeof recordId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(recordId)) throw new HttpError(400, "Geçersiz kayıt.");
@@ -139,17 +139,13 @@ async function sonDakikaNotify(svc: Admin, actor: string | null, recordId: unkno
   const rec = ((row?.value as any)?.records ?? []).find((x: any) => x && x.id === recordId);
   if (!rec || !rec.confirmed || !rec.sub || !rec.date) throw new HttpError(409, "Kayıt bulunamadı veya onaylı değil. Kaydedip tekrar deneyin.");
   const sentKey = [lcTr(rec.sub), rec.date, lcTr(rec.place)].join("|").slice(0, 300);
-  const { data: ins, error } = await svc.from("son_dakika_notices").upsert({ record_id: recordId, sent_key: sentKey }, { onConflict: "record_id,sent_key", ignoreDuplicates: true }).select("record_id");
-  if (error) throw new HttpError(500, "Gönderim kaydı oluşturulamadı.");
-  if (!ins?.length) throw new HttpError(409, "Bu kayıt için bildirim zaten gönderildi.");
+  // Aynı kayıt için birden çok gönderime izin verilir (kullanıcı kararı); her gönderim ayrı kaydedilir
   const pr = await notifyPush({ type: "son_dakika_one", record_id: recordId });
   const res = (pr?.results ?? [])[0] as { ok?: number; to?: number; matched?: boolean } | undefined;
   const delivered = res?.ok ?? 0;
-  if (!delivered) { // kimseye ulaşmadı: gönderim kaydı geri alınır, sonra yeniden denenebilir
-    await svc.from("son_dakika_notices").delete().eq("record_id", recordId).eq("sent_key", sentKey);
-    return { ok: true, delivered: 0, reason: res?.matched === false ? "no_assistant" : "no_device", sent_key: sentKey };
-  }
-  await svc.from("son_dakika_notices").update({ delivered }).eq("record_id", recordId).eq("sent_key", sentKey);
+  if (!delivered) return { ok: true, delivered: 0, reason: res?.matched === false ? "no_assistant" : "no_device", sent_key: sentKey };
+  const { error } = await svc.from("son_dakika_notices").insert({ record_id: recordId, sent_key: sentKey, delivered });
+  if (error) console.warn("gönderim kaydı yazılamadı:", error.message);
   await audit(svc, actor, "son_dakika_notify", null, { record_id: recordId, delivered });
   return { ok: true, delivered, sent_key: sentKey };
 }

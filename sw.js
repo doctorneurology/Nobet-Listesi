@@ -15,9 +15,15 @@ self.addEventListener('push', function (e) {
   });
   // Şifre kodu: talep eden sayfa bu cihazda açıksa kod ekranı hemen doldurulur
   var fill = typeof d.fill === 'string' && /^#kod=\d{4,8}&u=[^#]*$/.test(d.fill) ? d.fill : '';
-  e.waitUntil(Promise.all([shown, fill ? self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
-    list.forEach(function (c) { if (/personel\.html/.test(c.url)) c.postMessage({ type: 'nav-hash', hash: fill }); });
-  }) : null]));
+  // Uygulama açıkken iPhone bildirim balonunu göstermez: açık sayfalara da iletilir (sayfa içinde gösterilir)
+  var target = (d.url || 'index.html').split('#')[0].split('?')[0];
+  e.waitUntil(Promise.all([shown, self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
+    list.forEach(function (c) {
+      var page = c.url.split('#')[0].split('?')[0];
+      if (fill && /personel\.html/.test(page)) c.postMessage({ type: 'nav-hash', hash: fill });
+      else if (page.slice(-target.length) === target || (target === 'index.html' && /\/$/.test(page))) c.postMessage({ type: 'push-msg', title: d.title || '', body: d.body || '' });
+    });
+  })]));
 });
 
 self.addEventListener('notificationclick', function (e) {

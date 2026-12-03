@@ -1297,6 +1297,8 @@
   window.addEventListener('hashchange', function () { if (takeReqHash(location.hash)) fetchDefinitions(); });
   if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', function (e) {
     if (e.data && e.data.type === 'nav-hash' && takeReqHash(e.data.hash)) fetchDefinitions();
+    // Yönetici sayfası açıkken gelen bildirim (ör. kod talebi) sayfada da gösterilir; liste yenilenir
+    else if (e.data && e.data.type === 'push-msg' && document.visibilityState === 'visible') { toast((e.data.title ? e.data.title + ': ' : '') + (e.data.body || ''), 'ok'); fetchDefinitions(); }
   });
   try { if (navigator.serviceWorker) navigator.serviceWorker.startMessages(); } catch (e) {}
 

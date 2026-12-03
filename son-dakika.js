@@ -52,31 +52,33 @@
     st.row = r[0].data || null; st.recs = (st.row && st.row.value && st.row.value.records) || [];
     st.notice = (st.row && st.row.value && typeof st.row.value.notice === 'string') ? st.row.value.notice : '';
     st.docsRow = r[1].data || null; st.docs = (st.docsRow && st.docsRow.value) || {};
-    st.sent = {}; (r[2].data || []).forEach(function (x) { st.sent[x.record_id + '||' + x.sent_key] = true; });
+    st.sent = {}; (r[2].data || []).forEach(function (x) { var k = x.record_id + '||' + x.sent_key; st.sent[k] = (st.sent[k] || 0) + 1; });
   }
   // Bildirim gönderim anahtarı: aynı kişi/gün/görev yeri için bir kez (sunucudaki ile aynı biçim)
   function sentKey(r) { return [lc(r.sub), r.date, lc(r.place)].join('|').slice(0, 300); }
-  function isSent(r) { return !!(st.sent && st.sent[r.id + '||' + sentKey(r)]); }
+  function sentCount(r) { return (st.sent && st.sent[r.id + '||' + sentKey(r)]) || 0; }
   function notifyBtn(r, i) {
-    if (isSent(r)) return '<button class="btn sd-notify sent" disabled><i class="fas fa-check"></i> Bildirim Gönderildi</button>';
+    var n = sentCount(r);
+    if (n && st.sending !== r.id) return '<span class="sd-sentbadge"><i class="fas fa-check"></i> Bildirim Gönderildi' + (n > 1 ? ' (' + n + ')' : '') + '</span>' +
+      '<button class="btn sd-notify" title="Aynı bildirimi yeniden gönderir" onclick="SonDakika.notify(' + i + ')"><i class="fas fa-redo"></i> Tekrar Gönder</button>';
     if (st.sending === r.id) return '<button class="btn sd-notify" disabled><i class="fas fa-spinner fa-spin"></i> Gönderiliyor…</button>';
     return '<button class="btn sd-notify" title="Görevlendirilen asistana anlık bildirim gönderir" onclick="SonDakika.notify(' + i + ')"><i class="fas fa-bell"></i> Kullanıcılara Bildirim Gönder</button>';
   }
   async function notify(i) {
-    var r = rec(i); if (!r || !r.confirmed || isSent(r) || st.sending) return;
+    var r = rec(i); if (!r || !r.confirmed || st.sending) return;
+    var n = sentCount(r);
     if (st.saveT) await saveNow(); else if (st.savingP) await st.savingP; // kayıt sunucuya ulaşmadan gönderilmesin
     var ok = await C.dialog({ title: 'Bildirim gönderilsin mi?', okText: 'Gönder',
-      message: r.sub + ' adlı asistana bildirim gönderilecek: ' + dayText(r.date) + ' günü ' + (r.place || '') + ' görevine görevlendirildiniz. Bu kayıt için bildirim yalnızca bir kez gönderilebilir.' });
+      message: r.sub + ' adlı asistana bildirim gönderilecek: ' + dayText(r.date) + ' günü ' + (r.place || '') + ' görevine görevlendirildiniz.' + (n ? ' Bu kayıt için daha önce ' + n + ' kez bildirim gönderildi; yeniden gönderilecek.' : '') });
     if (!ok) return;
     st.sending = r.id; render();
     try {
       var res = await C.callFunction('admin-accounts', { action: 'son_dakika_notify', record_id: r.id });
-      if (res.delivered > 0) { st.sent[r.id + '||' + res.sent_key] = true; toast('Bildirim gönderildi', 'ok'); }
+      if (res.delivered > 0) { var k = r.id + '||' + res.sent_key; st.sent[k] = (st.sent[k] || 0) + 1; toast('Bildirim gönderildi (' + res.delivered + ' cihaz)', 'ok'); }
       else C.dialog({ title: 'Bildirim gönderilemedi', cancelText: null, message: res.reason === 'no_assistant'
         ? r.sub + ' adı asistan listesinde bulunamadı; bildirim gönderilemedi.'
         : r.sub + ' adlı asistanın bildirimleri kapalı (bildirime kayıtlı cihazı yok). Kişiye kendiniz haber verin; bildirimleri açtıktan sonra yeniden gönderebilirsiniz.' });
     } catch (e) {
-      if (/zaten gönderildi/.test(String(e && e.message))) st.sent[r.id + '||' + sentKey(r)] = true;
       C.dialog({ title: 'Bildirim', message: C.friendlyError(e), cancelText: null });
     }
     st.sending = null; render();
@@ -284,6 +286,7 @@
       '.sd-notice{margin:0 0 12px}.sd-notice label{display:block;font-weight:700;color:#0f172a;margin-bottom:5px}.sd-notice label span{font-weight:400;color:#64748b;font-size:.8rem}',
       '.sd-notice textarea{width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:10px;padding:9px 11px;font:inherit;resize:vertical;min-height:64px}',
       '.sd-ok{background:#16a34a;color:#fff;min-width:44px}.sd-ok:disabled{opacity:.4;cursor:not-allowed}',
+      '.sd-sentbadge{display:inline-flex;align-items:center;gap:6px;background:#dcfce7;color:#166534;border:1px solid #86efac;border-radius:8px;padding:6px 10px;font-size:.8rem;font-weight:700;white-space:nowrap}',
       '.sd-notify{background:#2563eb;color:#fff;font-size:.8rem;white-space:nowrap}.sd-notify.sent{background:#dcfce7;color:#166534;border:1px solid #86efac;opacity:1;cursor:default}',
       '.sd-del{background:#fff;color:#dc2626;border:1px solid #fecaca;min-width:44px}',
       '.sd-edit{background:#fff;color:#334155;border:1px solid #cbd5e1;min-width:44px}',

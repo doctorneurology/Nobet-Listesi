@@ -149,7 +149,7 @@ Deno.serve(async (req) => {
       else results.push(await send(db, await subsOf("staff", [a.id]), {
         title: "Son Dakika İzni görevlendirmesi",
         body: `${dayText(rec.date)} günü ${rec.place ? rec.place + " " : ""}görevine görevlendirildiniz.`,
-        url: "personel.html", tag: "sondakika-" + rec.id,
+        url: "personel.html", tag: "sondakika-" + rec.id + "-" + Date.now(), // her gönderim ayrı uyarı verir
       }));
     }
   }
