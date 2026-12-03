@@ -1051,7 +1051,7 @@
     var h = '<div class="nc-subbox" id="ncCodeReqs" style="margin-bottom:10px"><h3 class="nc-h3" style="margin-top:0"><i class="fas fa-key" style="color:#b91c1c"></i> Kod Talepleri' +
       (open ? ' <span class="nc-count">' + open + '</span>' : '') +
       ' <button class="btn btn-ghost nc-ghost" style="float:right;padding:3px 10px;font-size:.78rem" onclick="NobetCloud.toggleReqHistory()">' + (S.showReqHistory ? 'Yalnızca açık talepler' : 'Geçmişi göster') + '</button></h3>' +
-      '<p class="nc-hint"><i class="fas fa-shield-alt"></i> Kod yalnızca talebi oluşturan cihaza gönderilir. Kod üretmeden önce talep numarasını kişiyle doğrulayın.</p>';
+      '<p class="nc-hint"><i class="fas fa-shield-alt"></i> Kişinin kayıtlı cihazı varsa kod beklemeden otomatik olarak o cihaza gider. Bekleyen taleplerde kod yalnızca talebi oluşturan cihaza gönderilir; üretmeden önce talep numarasını kişiyle doğrulayın.</p>';
     if (!shown.length) h += '<div class="nc-empty">Açık talep yok.</div>';
     shown.forEach(function (q) {
       var a = findAs(q.assistant_id) || {}, live = (q.status === 'pending' || q.status === 'code_issued') && !reqExpired(q);
@@ -2471,17 +2471,17 @@
     togglePeriod: togglePeriod, copyMsg: copyMsg,
     allCodes: allCodes, quickPeriod: quickPeriod, syncNow: syncExtraDefinitions, accountSettings: openAccountSettings,
     downloadSyncBackup: downloadSyncBackup,
-    // Anlık bildirimler: bu cihaz asistan isteklerinin bildirimini alır
+    // Anlık bildirimler: bu cihaz şifre kodu taleplerinin bildirimini alır
     togglePush: async function () {
       var b = $('ncBellBtn'); if (b) b.disabled = true;
       try {
         if (await C.push.status('admin')) {
-          var off = await C.dialog({ title: 'Bildirimler açık', message: 'Bu cihaz, asistanlar istek gönderdiğinde veya güncellediğinde bildirim alıyor. Kapatmak istiyor musunuz?', okText: 'Bildirimleri kapat', cancelText: 'Vazgeç', danger: true });
+          var off = await C.dialog({ title: 'Bildirimler açık', message: 'Bu cihaz, asistanlar şifre kodu istediğinde bildirim alıyor. Kapatmak istiyor musunuz?', okText: 'Bildirimleri kapat', cancelText: 'Vazgeç', danger: true });
           if (off) await C.push.disable('admin');
         } else {
           await C.push.enable('admin');
           await C.push.test('admin');
-          C.dialog({ title: 'Bildirimler açıldı', message: 'Bu cihaza bir test bildirimi gönderildi; birkaç saniye içinde görmeniz gerekir.\n\nAsistanlar istek gönderdiğinde veya güncellediğinde bu cihaza bildirim gelecek.', cancelText: null });
+          C.dialog({ title: 'Bildirimler açıldı', message: 'Bu cihaza bir test bildirimi gönderildi; birkaç saniye içinde görmeniz gerekir.\n\nAsistanlar şifre kodu istediğinde bu cihaza bildirim gelecek.', cancelText: null });
         }
       } catch (e) { C.dialog({ title: 'Bildirimler açılamadı', message: e && e.message ? e.message : C.friendlyError(e), cancelText: null }); }
       finally { if (b) b.disabled = false; refreshAdminBell(); }

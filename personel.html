@@ -15,8 +15,8 @@
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-<script defer src="config.js?v=20261203b"></script>
-<script defer src="cloud-core.js?v=20261203b"></script>
+<script defer src="config.js?v=20261203e"></script>
+<script defer src="cloud-core.js?v=20261203e"></script>
 <style>
   :root { --primary:#0f172a; --accent:#3b82f6; --ok:#16a34a; --err:#dc2626; --bg:#f1f5f9; --border:#e2e8f0; --muted:#64748b; }
   * { box-sizing: border-box; }
@@ -211,7 +211,7 @@
   <!-- Şifremi unuttum -->
   <div class="card hidden" id="viewForgot">
     <h2>Şifremi Unuttum</h2>
-    <p class="sub">Kullanıcı adınızı yazıp "Kod İste"ye dokunun; talebiniz yöneticinize iletilir. Bildirim izni isterse "İzin ver"i seçin: yönetici kodu ürettiğinde kod yalnızca bu cihaza bildirim olarak gelir (uygulama kapalı olsa da). Bildirime dokunup yeni şifrenizi belirleyin.</p>
+    <p class="sub">Kullanıcı adınızı yazıp "Kod İste"ye dokunun. Daha önce bildirimleri açtığınız cihazınız varsa kod hemen o cihaza bildirim olarak gelir (uygulama kapalı olsa da); bildirime dokunup yeni şifrenizi belirleyin. Kayıtlı cihazınız yoksa talebiniz yöneticinize iletilir; bildirim izni isterse "İzin ver"i seçin.</p>
     <form id="forgotForm">
       <label for="fgUser">Kullanıcı adı</label>
       <input type="text" id="fgUser" autocapitalize="none" spellcheck="false" required>
@@ -416,7 +416,8 @@ document.addEventListener('DOMContentLoaded', function () {
       var device = C.push && C.push.deviceSub ? await C.push.deviceSub() : null;
       var r = await C.callFunction('account-public', { action: 'request_reset', username: C.normalizeUsername($('fgUser').value), device: device });
       var t = (r.message || 'Yöneticinize kod isteğiniz iletilmiştir.') + (r.short_no ? ' Talep no: ' + r.short_no + '.' : '');
-      if (r.device) t += ' Kod üretildiğinde bu cihaza bildirim olarak gelecek.';
+      if (r.sent) t += ' Bildirime dokunup yeni şifrenizi belirleyin (kod 1 saat geçerlidir).';
+      else if (r.device) t += ' Yöneticiniz kodu ürettiğinde bu cihaza bildirim olarak gelecek.';
       else if (C.push && C.push.isIos() && !C.push.isStandalone()) t += ' Bu cihaz bildirim alamıyor (iPhone\'da önce siteyi ana ekrana ekleyin); kodu yöneticiniz size iletecek.';
       else t += ' Bu cihazda bildirim izni olmadığı için kodu yöneticiniz size iletecek.';
       setMsg('fgMsg', t, true);
@@ -460,7 +461,7 @@ document.addEventListener('DOMContentLoaded', function () {
         if (off) await C.push.disable('staff');
       } else {
         await C.push.enable('staff');
-        C.dialog({ title: 'Bildirimler açıldı', message: 'Yeni nöbet dönemi açıldığında ve Son Dakika İzni ile görevlendirildiğinizde bu cihaza bildirim gelecek.', cancelText: null });
+        C.dialog({ title: 'Bildirimler açıldı', message: 'Yeni nöbet dönemi açıldığında ve Son Dakika İzni ile görevlendirildiğinizde bu cihaza bildirim gelecek. Şifrenizi unutursanız "Kod İste" ile kodunuz da bu cihaza gelir.', cancelText: null });
       }
     } catch (e) {
       C.dialog({ title: 'Bildirimler açılamadı', message: e && e.message ? e.message : C.friendlyError(e), cancelText: null });
@@ -468,8 +469,9 @@ document.addEventListener('DOMContentLoaded', function () {
   });
 
   $('logoutBtn').addEventListener('click', async function () {
-    // ortak kullanılan cihazda başkasının bildirimleri görünmesin: çıkışta bu cihazın kaydı silinir
-    try { if (C.push.supported()) await C.push.disable('staff'); } catch (e) {}
+    // Çıkışta cihaz kaydı silinmez, "çıkış yapıldı" olarak işaretlenir: olağan bildirimler gelmez,
+    // yalnızca şifrenizi unutursanız kendi kodunuz gelir. Bu cihaza başka personel girerse kayıt silinir.
+    try { var sub = C.push.supported() ? await C.push.currentSub() : null; if (sub) await client.rpc('push_signout', { p_endpoint: sub.endpoint }); } catch (e) {}
     await client.auth.signOut();
     state = { me: null, periods: [], period: null, message: null };
     show('viewLogin');
@@ -492,7 +494,11 @@ document.addEventListener('DOMContentLoaded', function () {
     show('viewMain');
     await loadPeriod();
     watchPeriods();
-    if (C.push.supported() || C.push.isIos()) refreshBell(); else $('nfBtn').style.display = 'none';
+    if (C.push.supported() || C.push.isIos()) {
+      // Bu cihazdaki kendi bildirim kaydı yeniden etkinleşir; başka personele ait kayıt varsa silinir
+      try { var sub = await C.push.currentSub(); if (sub) await client.rpc('push_signin', { p_endpoint: sub.endpoint }); } catch (e) {}
+      refreshBell();
+    } else $('nfBtn').style.display = 'none';
   }
 
   // Yönetici bir dönemi açınca/kapatınca ekran kendiliğinden yenilenir (kapanan dönemin mesajı personel ekranından kalkar)

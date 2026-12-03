@@ -47,8 +47,10 @@ Deno.serve(async (req) => {
 
   const ev = await req.json().catch(() => ({}));
   const db = serviceClient();
-  const subsOf = async (role: "admin" | "staff", assistantIds?: string[]) => {
+  // Olağan bildirimler çıkış yapılmış cihazlara gitmez; withSignedOut yalnızca kişinin kendi şifre kodu içindir
+  const subsOf = async (role: "admin" | "staff", assistantIds?: string[], withSignedOut = false) => {
     let q = db.from("push_subscriptions").select("id,endpoint,p256dh,auth").eq("role", role);
+    if (!withSignedOut) q = q.is("signed_out_at", null);
     if (assistantIds) q = q.in("assistant_id", assistantIds.length ? assistantIds : ["00000000-0000-0000-0000-000000000000"]);
     const { data } = await q;
     return (data ?? []) as Sub[];
@@ -60,7 +62,7 @@ Deno.serve(async (req) => {
     const { data: s } = await db.from("push_subscriptions").select("id,endpoint,p256dh,auth,role").eq("id", ev.sub_id).maybeSingle();
     if (s) results.push(await send(db, [s as Sub], {
       title: "Bildirimler açık",
-      body: s.role === "admin" ? "Bu cihaz asistan isteklerinin bildirimlerini alacak." : "Bu cihaz nöbet dönemi ve görevlendirme bildirimlerini alacak.",
+      body: s.role === "admin" ? "Bu cihaz şifre kodu taleplerinin bildirimlerini alacak." : "Bu cihaz nöbet dönemi ve görevlendirme bildirimlerini alacak.",
       url: s.role === "admin" ? "index.html" : "personel.html", tag: "test", icon: s.role === "admin" ? "admin-icon-192.png" : "icon-192.png",
     }));
   } else if (ev.type === "request" && ev.message_id) {
@@ -88,18 +90,31 @@ Deno.serve(async (req) => {
   } else if (ev.type === "code_request" && ev.request_id) {
     // "Kod İste" talebi → yönetici cihazları. Talep başına tek bildirim (admin_notified_at koşullu güncellenir).
     const { data: q } = await db.from("code_requests").update({ admin_notified_at: new Date().toISOString() })
-      .eq("id", ev.request_id).is("admin_notified_at", null).eq("status", "pending")
-      .select("id, short_no, created_at, assistants(full_name, username)");
+      .eq("id", ev.request_id).is("admin_notified_at", null).in("status", ["pending", "code_issued"])
+      .select("id, short_no, created_at, status, code_delivered, assistants(full_name, username)");
     const r = (q ?? [])[0] as any;
     if (r) {
       const a = r.assistants ?? {};
       const when = new Date(r.created_at).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
       results.push(await send(db, await subsOf("admin"), {
         title: "Şifre kodu talebi",
-        body: `${a.username ?? "?"} (${a.full_name ?? ""}) kod istiyor · ${when} · Talep no ${r.short_no}`,
+        body: `${a.username ?? "?"} (${a.full_name ?? ""}) kod istedi · ${when} · Talep no ${r.short_no} · ` +
+          (r.code_delivered ? "Kod kendi cihazına otomatik gönderildi." : "Kayıtlı cihazı olmadığı için kod gönderilemedi; Kod Talepleri'nden üretin."),
         url: `index.html#kod-talebi=${r.id}`, tag: "kodtalep-" + r.id, icon: "admin-icon-192.png",
       }));
     }
+  } else if (ev.type === "own_code" && ev.request_id && /^\d{4,8}$/.test(String(ev.code ?? ""))) {
+    // "Kod İste" → otomatik kod, KİŞİNİN KENDİ kayıtlı cihazlarına (çıkış yapılmış olanlar dahil). Başka kullanıcıya gitmez.
+    const { data: r } = await db.from("code_requests").select("id, short_no, status, assistant_id, assistants(username, is_active)").eq("id", ev.request_id).maybeSingle();
+    const a = (r as any)?.assistants;
+    if (r && r.status === "code_issued" && a?.is_active && a.username) {
+      const fill = `#kod=${ev.code}&u=${encodeURIComponent(a.username)}`;
+      results.push(await send(db, await subsOf("staff", [r.assistant_id], true), {
+        title: "Şifre sıfırlama kodunuz",
+        body: `Kod: ${ev.code} · Kullanıcı adı: ${a.username} · Talep no ${r.short_no}. Dokunup yeni şifrenizi belirleyin.`,
+        url: "personel.html" + fill, fill, tag: "kod-" + r.id,
+      }));
+    } else results.push({ ok: 0 });
   } else if (ev.type === "request_code" && ev.request_id && /^\d{4,8}$/.test(String(ev.code ?? ""))) {
     // Yönetici talebe kod üretti → YALNIZCA talebi oluşturan cihaz (talep kaydındaki abonelik).
     // Kişinin diğer cihazlarına, diğer kullanıcılara gönderilmez. Kod veritabanına yazılmaz.

@@ -1,12 +1,12 @@
 // Herkese açık hesap işlemleri (oturum gerektirmez):
 //  - redeem: kullanıcı adı + tek kullanımlık kod + yeni şifre (aktivasyon veya sıfırlama)
-//  - request_reset: "Kod İste" — talep kaydı + yöneticiye bildirim; kod sonra yalnızca talep eden cihaza gider
+//  - request_reset: "Kod İste" — kod otomatik üretilip kişinin kendi kayıtlı cihazlarına gider; olmazsa talep yöneticiye kalır
 // Kaba kuvvet koruması: kullanıcı adı başına 5 hatalı denemede 15 dk kilit; kod başına 5 hatada kod iptal.
 //  - set_own_username: oturum açmış personel kendi kullanıcı adını değiştirir
 import { createClient } from "jsr:@supabase/supabase-js@2.45.4";
 import {
   corsHeaders, json, HttpError, serviceClient, staffEmail, normalizeUsername, isValidUsername,
-  normalizeCode, hashCode, timingSafeEqual, validatePassword, staffAuthPassword, CODE_LENGTH, notifyPush,
+  normalizeCode, generateCode, hashCode, timingSafeEqual, validatePassword, staffAuthPassword, CODE_LENGTH, notifyPush,
 } from "../_shared/util.ts";
 
 const MAX_FAILS = 5;
@@ -117,11 +117,11 @@ async function setOwnUsername(req: Request, svc: Svc, body: Record<string, unkno
   return { ok: true, username };
 }
 
-// Şifremi unuttum → "Kod İste" (kullanıcı kararı 2026-12-03):
-//  - Her talep benzersiz kimlik ve 4 haneli talep no ile kaydedilir; yöneticinin cihazlarına bir kez bildirim gider.
-//  - Talebi oluşturan cihazın push aboneliği (varsa) yalnızca bu talebe bağlanır; yönetici kod ürettiğinde
-//    kod yalnızca bu cihaza gönderilir. Aynı kişinin başka cihazlarına, diğer kullanıcılara gönderilmez.
-//  - Kullanıcı adının var olup olmadığı yanıttan anlaşılmaz (her durumda aynı biçimde talep no döner).
+// Şifremi unuttum → "Kod İste" (kullanıcı kararları 2026-12-03):
+//  - Her talep benzersiz kimlik ve 4 haneli talep no ile kaydedilir; yöneticinin cihazlarına talep başına bir bildirim gider.
+//  - Kod beklemeden otomatik üretilir ve kişinin kendi kayıtlı cihazlarına gönderilir (autoOwnCode).
+//  - Kişinin kayıtlı cihazı yoksa talep "Bekliyor" kalır; yönetici talep numarasını doğrulayıp Kod Talepleri'nden
+//    üretir ve kod yalnızca talebi oluşturan cihaza gider (talebe bağlı push aboneliği).
 // Sınırlar: aynı kişi için 2 dakikada bir yeni talep; toplamda saatte en fazla 30 talep.
 const REQ_REPEAT_MIN = 2;
 const REQS_PER_HOUR = 30;
@@ -141,20 +141,54 @@ function cleanDevice(d: unknown): { endpoint: string; p256dh: string; auth: stri
   if (!/^[A-Za-z0-9_-]{20,200}$/.test(p256dh) || !/^[A-Za-z0-9_-]{8,100}$/.test(auth)) return null;
   return { endpoint, p256dh, auth };
 }
+// Otomatik kod (kullanıcı kararı 2026-12-03): yönetici beklenmez; kod KİŞİNİN KENDİ kayıtlı cihazlarına gider
+// (daha önce kendi hesabıyla girip bildirimleri açtığı, çıkış yapmış olsa da). Talep eden cihaza gitmez:
+// kullanıcı adını bilen başkası kod alamaz. Hiçbir cihaza ulaşamazsa kod iptal edilir, talep yöneticiye kalır.
+const AUTO_TTL_MIN = 60;
+const AUTO_PER_HOUR = 5;
+async function autoOwnCode(svc: Svc, a: Record<string, any>, requestId: string): Promise<boolean> {
+  if (!a.auth_user_id || a.account_status !== "active") return false;
+  const { count: subs } = await svc.from("push_subscriptions").select("id", { count: "exact", head: true }).eq("role", "staff").eq("assistant_id", a.id);
+  if (!subs) return false;
+  const now = Date.now();
+  const { count: sent } = await svc.from("code_requests").select("id", { count: "exact", head: true })
+    .eq("assistant_id", a.id).eq("code_delivered", true).gt("created_at", new Date(now - 3600_000).toISOString());
+  if ((sent ?? 0) >= AUTO_PER_HOUR) return false;
+  await svc.from("account_codes").update({ revoked_at: new Date(now).toISOString() }).eq("assistant_id", a.id).is("used_at", null).is("revoked_at", null);
+  const code = generateCode(), expires = new Date(now + AUTO_TTL_MIN * 60_000).toISOString();
+  const { data: c, error } = await svc.from("account_codes").insert({
+    assistant_id: a.id, purpose: "reset", code_hash: await hashCode(code), expires_at: expires, request_id: requestId,
+  }).select("id").single();
+  if (error || !c) return false;
+  await svc.from("code_requests").update({ status: "code_issued", code_issued_at: new Date(now).toISOString(), code_expires_at: expires, code_delivered: false }).eq("id", requestId);
+  const pr = await notifyPush({ type: "own_code", request_id: requestId, code });
+  const ok = (pr?.results ?? []).reduce((n: number, r: { ok?: number }) => n + (r?.ok ?? 0), 0) > 0;
+  if (!ok) { // hiçbir cihaza ulaşmadı: kod geçersiz, talep yöneticiye kalır
+    await svc.from("account_codes").update({ revoked_at: new Date().toISOString() }).eq("id", c.id);
+    await svc.from("code_requests").update({ status: "pending", code_issued_at: null, code_expires_at: null, code_delivered: null }).eq("id", requestId);
+    return false;
+  }
+  await svc.from("code_requests").update({ code_delivered: true }).eq("id", requestId);
+  await svc.from("audit_log").insert({ table_name: "accounts", row_id: a.id, action: "auto_reset_code", actor: null, new_data: { username: a.username, request_id: requestId } });
+  return true;
+}
+
 async function requestReset(svc: Svc, body: Record<string, unknown>) {
   const device = cleanDevice(body.device);
-  const reply = (no: string, dev = !!device) => ({ ok: true, short_no: no, device: dev, message: "Yöneticinize kod isteğiniz iletilmiştir." });
+  const reply = (no: string, dev = !!device, sent = false) => sent
+    ? { ok: true, short_no: no, sent: true, device: dev, message: "Kodunuz kayıtlı cihazınıza bildirim olarak gönderildi." }
+    : { ok: true, short_no: no, sent: false, device: dev, message: "Yöneticinize kod isteğiniz iletilmiştir." };
   const username = normalizeUsername(body.username);
   if (!isValidUsername(username)) return reply(shortNo());
-  const { data: a } = await svc.from("assistants").select("id, username, is_active").eq("username", username).maybeSingle();
+  const { data: a } = await svc.from("assistants").select("id, username, is_active, auth_user_id, account_status").eq("username", username).maybeSingle();
   if (!a || !a.is_active) return reply(shortNo());
   const now = Date.now();
-  const { data: last } = await svc.from("code_requests").select("id, short_no, created_at, status, has_device")
+  const { data: last } = await svc.from("code_requests").select("id, short_no, created_at, status, has_device, code_delivered")
     .eq("assistant_id", a.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
-  if (last && last.status === "pending" && now - new Date(last.created_at).getTime() < REQ_REPEAT_MIN * 60_000) {
-    // Art arda basılırsa yeni talep açılmaz; cihaz bilgisi gelmişse son talebe bağlanır
-    if (device) await svc.from("code_requests").update({ push_endpoint: device.endpoint, push_p256dh: device.p256dh, push_auth: device.auth }).eq("id", last.id).eq("status", "pending");
-    return reply(last.short_no, !!device || !!last.has_device);
+  if (last && (last.status === "pending" || last.status === "code_issued") && now - new Date(last.created_at).getTime() < REQ_REPEAT_MIN * 60_000) {
+    // Art arda basılırsa yeni talep/kod üretilmez; cihaz bilgisi gelmişse bekleyen talebe bağlanır
+    if (device && last.status === "pending") await svc.from("code_requests").update({ push_endpoint: device.endpoint, push_p256dh: device.p256dh, push_auth: device.auth }).eq("id", last.id).eq("status", "pending");
+    return reply(last.short_no, !!device || !!last.has_device, !!last.code_delivered);
   }
   const { count } = await svc.from("code_requests").select("id", { count: "exact", head: true }).gt("created_at", new Date(now - 3600_000).toISOString());
   if ((count ?? 0) >= REQS_PER_HOUR) throw new HttpError(429, "Şu anda çok fazla talep var. Lütfen biraz sonra tekrar deneyin.");
@@ -167,9 +201,10 @@ async function requestReset(svc: Svc, body: Record<string, unknown>) {
     push_endpoint: device?.endpoint ?? null, push_p256dh: device?.p256dh ?? null, push_auth: device?.auth ?? null,
   }).select("id").single();
   if (error || !row) throw new HttpError(500, "Talep kaydedilemedi. Lütfen tekrar deneyin.");
-  await notifyPush({ type: "code_request", request_id: row.id });
-  await svc.from("audit_log").insert({ table_name: "accounts", row_id: a.id, action: "code_request", actor: null, new_data: { username, request_id: row.id, short_no: no, device: !!device } });
-  return reply(no);
+  const sent = await autoOwnCode(svc, a, row.id);
+  await notifyPush({ type: "code_request", request_id: row.id }); // yöneticiye talep başına bir bildirim
+  await svc.from("audit_log").insert({ table_name: "accounts", row_id: a.id, action: "code_request", actor: null, new_data: { username, request_id: row.id, short_no: no, device: !!device, auto_sent: sent } });
+  return reply(no, !!device, sent);
 }
 
 Deno.serve(async (req) => {
