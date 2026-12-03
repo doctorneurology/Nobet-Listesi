@@ -15,8 +15,8 @@
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-<script defer src="config.js?v=20261203e"></script>
-<script defer src="cloud-core.js?v=20261203e"></script>
+<script defer src="config.js?v=20261203f"></script>
+<script defer src="cloud-core.js?v=20261203f"></script>
 <style>
   :root { --primary:#0f172a; --accent:#3b82f6; --ok:#16a34a; --err:#dc2626; --bg:#f1f5f9; --border:#e2e8f0; --muted:#64748b; }
   * { box-sizing: border-box; }
@@ -415,6 +415,12 @@ document.addEventListener('DOMContentLoaded', function () {
       // Kod yalnızca bu cihaza gelsin diye cihazın bildirim aboneliği talebe eklenir (izin verilmezse eklenmez)
       var device = C.push && C.push.deviceSub ? await C.push.deviceSub() : null;
       var r = await C.callFunction('account-public', { action: 'request_reset', username: C.normalizeUsername($('fgUser').value), device: device });
+      // Talep kişinin kendi kayıtlı cihazından geldiyse kod doğrudan gelir: şifre belirleme ekranı dolu açılır
+      // (iPhone, açık uygulamaya gelen bildirimi ekranda göstermez)
+      if (r.code && r.username && openCodeFromHash('#kod=' + r.code + '&u=' + encodeURIComponent(r.username))) {
+        setMsg('cdMsg', 'Kodunuz bu cihaza geldi ve yazıldı (1 saat geçerli). Yeni şifrenizi iki kez yazıp kaydedin.', true);
+        return;
+      }
       var t = (r.message || 'Yöneticinize kod isteğiniz iletilmiştir.') + (r.short_no ? ' Talep no: ' + r.short_no + '.' : '');
       if (r.sent) t += ' Bildirime dokunup yeni şifrenizi belirleyin (kod 1 saat geçerlidir).';
       else if (r.device) t += ' Yöneticiniz kodu ürettiğinde bu cihaza bildirim olarak gelecek.';
@@ -721,9 +727,12 @@ document.addEventListener('DOMContentLoaded', function () {
     setTimeout(function () { $('cdPw1').focus(); }, 50);
     return true;
   }
-  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', function (e) {
-    if (e.data && e.data.type === 'nav-hash') openCodeFromHash(e.data.hash);
-  });
+  if (navigator.serviceWorker) {
+    navigator.serviceWorker.addEventListener('message', function (e) {
+      if (e.data && e.data.type === 'nav-hash') openCodeFromHash(e.data.hash);
+    });
+    try { navigator.serviceWorker.startMessages(); } catch (e) {} // bazı tarayıcılar iletileri bu çağrıya kadar bekletir
+  }
   window.addEventListener('hashchange', function () { openCodeFromHash(location.hash); });
 
   // ---------------- açılış

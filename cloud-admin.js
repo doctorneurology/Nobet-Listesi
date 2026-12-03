@@ -1112,6 +1112,7 @@
   if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', function (e) {
     if (e.data && e.data.type === 'nav-hash' && takeReqHash(e.data.hash)) fetchDefinitions();
   });
+  try { if (navigator.serviceWorker) navigator.serviceWorker.startMessages(); } catch (e) {}
 
   // ---- Asistanlar
   function accountBadge(a) {

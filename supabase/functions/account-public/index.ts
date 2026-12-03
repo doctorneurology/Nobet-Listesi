@@ -145,38 +145,48 @@ function cleanDevice(d: unknown): { endpoint: string; p256dh: string; auth: stri
 // (daha önce kendi hesabıyla girip bildirimleri açtığı, çıkış yapmış olsa da). Talep eden cihaza gitmez:
 // kullanıcı adını bilen başkası kod alamaz. Hiçbir cihaza ulaşamazsa kod iptal edilir, talep yöneticiye kalır.
 const AUTO_TTL_MIN = 60;
-const AUTO_PER_HOUR = 5;
-async function autoOwnCode(svc: Svc, a: Record<string, any>, requestId: string): Promise<boolean> {
-  if (!a.auth_user_id || a.account_status !== "active") return false;
+const AUTO_PER_HOUR = 10;
+// Talep, kişinin kendi kayıtlı cihazından mı geliyor? (push adresi + anahtar eşleşmesi; adres yalnızca o cihazda bilinir)
+async function isOwnDevice(svc: Svc, assistantId: string, device: { endpoint: string; p256dh: string } | null): Promise<boolean> {
+  if (!device) return false;
+  const { count } = await svc.from("push_subscriptions").select("id", { count: "exact", head: true })
+    .eq("role", "staff").eq("assistant_id", assistantId).eq("endpoint", device.endpoint).eq("p256dh", device.p256dh);
+  return !!count;
+}
+// Dönüş: sent (en az bir cihaza ulaştı) ve kod, yalnızca talep kişinin kendi kayıtlı cihazından geldiyse
+// (iPhone açık uygulamaya gelen bildirimi göstermediği için kod ekrana doğrudan yazılır; o cihaza tek bildirim gider).
+async function autoOwnCode(svc: Svc, a: Record<string, any>, requestId: string, own: boolean): Promise<{ sent: boolean; code?: string }> {
+  const no = { sent: false };
+  if (!a.auth_user_id || a.account_status !== "active") return no;
   const { count: subs } = await svc.from("push_subscriptions").select("id", { count: "exact", head: true }).eq("role", "staff").eq("assistant_id", a.id);
-  if (!subs) return false;
+  if (!subs) return no;
   const now = Date.now();
   const { count: sent } = await svc.from("code_requests").select("id", { count: "exact", head: true })
     .eq("assistant_id", a.id).eq("code_delivered", true).gt("created_at", new Date(now - 3600_000).toISOString());
-  if ((sent ?? 0) >= AUTO_PER_HOUR) return false;
+  if ((sent ?? 0) >= AUTO_PER_HOUR) return no;
   await svc.from("account_codes").update({ revoked_at: new Date(now).toISOString() }).eq("assistant_id", a.id).is("used_at", null).is("revoked_at", null);
   const code = generateCode(), expires = new Date(now + AUTO_TTL_MIN * 60_000).toISOString();
   const { data: c, error } = await svc.from("account_codes").insert({
     assistant_id: a.id, purpose: "reset", code_hash: await hashCode(code), expires_at: expires, request_id: requestId,
   }).select("id").single();
-  if (error || !c) return false;
+  if (error || !c) return no;
   await svc.from("code_requests").update({ status: "code_issued", code_issued_at: new Date(now).toISOString(), code_expires_at: expires, code_delivered: false }).eq("id", requestId);
   const pr = await notifyPush({ type: "own_code", request_id: requestId, code });
-  const ok = (pr?.results ?? []).reduce((n: number, r: { ok?: number }) => n + (r?.ok ?? 0), 0) > 0;
+  const ok = own || (pr?.results ?? []).reduce((n: number, r: { ok?: number }) => n + (r?.ok ?? 0), 0) > 0;
   if (!ok) { // hiçbir cihaza ulaşmadı: kod geçersiz, talep yöneticiye kalır
     await svc.from("account_codes").update({ revoked_at: new Date().toISOString() }).eq("id", c.id);
     await svc.from("code_requests").update({ status: "pending", code_issued_at: null, code_expires_at: null, code_delivered: null }).eq("id", requestId);
-    return false;
+    return no;
   }
   await svc.from("code_requests").update({ code_delivered: true }).eq("id", requestId);
-  await svc.from("audit_log").insert({ table_name: "accounts", row_id: a.id, action: "auto_reset_code", actor: null, new_data: { username: a.username, request_id: requestId } });
-  return true;
+  await svc.from("audit_log").insert({ table_name: "accounts", row_id: a.id, action: "auto_reset_code", actor: null, new_data: { username: a.username, request_id: requestId, own_device: own } });
+  return own ? { sent: true, code } : { sent: true };
 }
 
 async function requestReset(svc: Svc, body: Record<string, unknown>) {
   const device = cleanDevice(body.device);
-  const reply = (no: string, dev = !!device, sent = false) => sent
-    ? { ok: true, short_no: no, sent: true, device: dev, message: "Kodunuz kayıtlı cihazınıza bildirim olarak gönderildi." }
+  const reply = (no: string, dev = !!device, sent = false, extra: Record<string, unknown> = {}) => sent
+    ? { ok: true, short_no: no, sent: true, device: dev, message: "Kodunuz kayıtlı cihazınıza bildirim olarak gönderildi.", ...extra }
     : { ok: true, short_no: no, sent: false, device: dev, message: "Yöneticinize kod isteğiniz iletilmiştir." };
   const username = normalizeUsername(body.username);
   if (!isValidUsername(username)) return reply(shortNo());
@@ -185,7 +195,9 @@ async function requestReset(svc: Svc, body: Record<string, unknown>) {
   const now = Date.now();
   const { data: last } = await svc.from("code_requests").select("id, short_no, created_at, status, has_device, code_delivered")
     .eq("assistant_id", a.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
-  if (last && (last.status === "pending" || last.status === "code_issued") && now - new Date(last.created_at).getTime() < REQ_REPEAT_MIN * 60_000) {
+  const own = await isOwnDevice(svc, a.id, device);
+  // Kendi cihazından art arda basan kişiye yeni kod üretilir (kod saklanmadığı için yeniden gösterilemez)
+  if (!own && last && (last.status === "pending" || last.status === "code_issued") && now - new Date(last.created_at).getTime() < REQ_REPEAT_MIN * 60_000) {
     // Art arda basılırsa yeni talep/kod üretilmez; cihaz bilgisi gelmişse bekleyen talebe bağlanır
     if (device && last.status === "pending") await svc.from("code_requests").update({ push_endpoint: device.endpoint, push_p256dh: device.p256dh, push_auth: device.auth }).eq("id", last.id).eq("status", "pending");
     return reply(last.short_no, !!device || !!last.has_device, !!last.code_delivered);
@@ -201,10 +213,10 @@ async function requestReset(svc: Svc, body: Record<string, unknown>) {
     push_endpoint: device?.endpoint ?? null, push_p256dh: device?.p256dh ?? null, push_auth: device?.auth ?? null,
   }).select("id").single();
   if (error || !row) throw new HttpError(500, "Talep kaydedilemedi. Lütfen tekrar deneyin.");
-  const sent = await autoOwnCode(svc, a, row.id);
+  const auto = await autoOwnCode(svc, a, row.id, own);
   await notifyPush({ type: "code_request", request_id: row.id }); // yöneticiye talep başına bir bildirim
-  await svc.from("audit_log").insert({ table_name: "accounts", row_id: a.id, action: "code_request", actor: null, new_data: { username, request_id: row.id, short_no: no, device: !!device, auto_sent: sent } });
-  return reply(no, !!device, sent);
+  await svc.from("audit_log").insert({ table_name: "accounts", row_id: a.id, action: "code_request", actor: null, new_data: { username, request_id: row.id, short_no: no, device: !!device, own_device: own, auto_sent: auto.sent } });
+  return reply(no, !!device, auto.sent, auto.code ? { code: auto.code, username: a.username } : {});
 }
 
 Deno.serve(async (req) => {
