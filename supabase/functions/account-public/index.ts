@@ -7,6 +7,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2.45.4";
 import {
   corsHeaders, json, HttpError, serviceClient, staffEmail, normalizeUsername, isValidUsername,
   normalizeCode, generateCode, hashCode, timingSafeEqual, validatePassword, staffAuthPassword, CODE_LENGTH, notifyPush,
+  getAdminConfig, adminEmailOf, adminPasswordSession, adminPasswordlessSession,
 } from "../_shared/util.ts";
 
 const MAX_FAILS = 5;
@@ -85,7 +86,7 @@ async function redeem(svc: Svc, body: Record<string, unknown>) {
   // Diğer açık kodları iptal et
   await svc.from("account_codes").update({ revoked_at: nowIso }).eq("assistant_id", a.id).is("used_at", null).is("revoked_at", null);
   await svc.from("account_lockouts").delete().eq("username", username);
-  if (match.request_id) await svc.from("code_requests").update({ status: "completed", completed_at: nowIso, push_endpoint: null, push_p256dh: null, push_auth: null }).eq("id", match.request_id);
+  if (match.request_id) await svc.from("code_requests").update({ status: "completed", completed_at: nowIso, push_endpoint: null, push_p256dh: null, push_auth: null, code_view: null }).eq("id", match.request_id);
   await svc.from("audit_log").insert({ table_name: "accounts", row_id: a.id, action: `redeem_${match.purpose}`, actor: authUserId, new_data: { username } });
   return { ok: true, username, purpose: match.purpose };
 }
@@ -105,7 +106,7 @@ async function setOwnUsername(req: Request, svc: Svc, body: Record<string, unkno
   if (!isValidUsername(username)) throw new HttpError(400, "Kullanıcı adı 3-32 karakter olmalı; harf, rakam, nokta, tire veya alt çizgi kullanılabilir.");
   if (username === a.username) return { ok: true, username };
   const { data: clash } = await svc.from("assistants").select("id").eq("username", username).neq("id", a.id).maybeSingle();
-  if (clash) throw new HttpError(409, "Bu kullanıcı adı başkası tarafından kullanılıyor.");
+  if (clash || (await getAdminConfig(svc)).username === username) throw new HttpError(409, "Bu kullanıcı adı başkası tarafından kullanılıyor.");
   const { error: ae } = await svc.auth.admin.updateUserById(u.user.id, { email: staffEmail(username), email_confirm: true });
   if (ae) throw new HttpError(500, "Kullanıcı adı değiştirilemedi.");
   const { error: re } = await svc.from("assistants").update({ username }).eq("id", a.id);
@@ -155,7 +156,7 @@ async function isOwnDevice(svc: Svc, assistantId: string, device: { endpoint: st
 }
 // Dönüş: sent (en az bir cihaza ulaştı) ve kod, yalnızca talep kişinin kendi kayıtlı cihazından geldiyse
 // (iPhone açık uygulamaya gelen bildirimi göstermediği için kod ekrana doğrudan yazılır; o cihaza tek bildirim gider).
-async function autoOwnCode(svc: Svc, a: Record<string, any>, requestId: string, own: boolean): Promise<{ sent: boolean; code?: string }> {
+async function autoOwnCode(svc: Svc, a: Record<string, any>, requestId: string, own: boolean): Promise<{ sent: boolean; code?: string; adminCode?: string }> {
   const no = { sent: false };
   if (!a.auth_user_id || a.account_status !== "active") return no;
   const { count: subs } = await svc.from("push_subscriptions").select("id", { count: "exact", head: true }).eq("role", "staff").eq("assistant_id", a.id);
@@ -170,17 +171,17 @@ async function autoOwnCode(svc: Svc, a: Record<string, any>, requestId: string, 
     assistant_id: a.id, purpose: "reset", code_hash: await hashCode(code), expires_at: expires, request_id: requestId,
   }).select("id").single();
   if (error || !c) return no;
-  await svc.from("code_requests").update({ status: "code_issued", code_issued_at: new Date(now).toISOString(), code_expires_at: expires, code_delivered: false }).eq("id", requestId);
+  await svc.from("code_requests").update({ status: "code_issued", code_issued_at: new Date(now).toISOString(), code_expires_at: expires, code_delivered: false, code_view: code }).eq("id", requestId);
   const pr = await notifyPush({ type: "own_code", request_id: requestId, code });
   const ok = own || (pr?.results ?? []).reduce((n: number, r: { ok?: number }) => n + (r?.ok ?? 0), 0) > 0;
   if (!ok) { // hiçbir cihaza ulaşmadı: kod geçersiz, talep yöneticiye kalır
     await svc.from("account_codes").update({ revoked_at: new Date().toISOString() }).eq("id", c.id);
-    await svc.from("code_requests").update({ status: "pending", code_issued_at: null, code_expires_at: null, code_delivered: null }).eq("id", requestId);
+    await svc.from("code_requests").update({ status: "pending", code_issued_at: null, code_expires_at: null, code_delivered: null, code_view: null }).eq("id", requestId);
     return no;
   }
   await svc.from("code_requests").update({ code_delivered: true }).eq("id", requestId);
   await svc.from("audit_log").insert({ table_name: "accounts", row_id: a.id, action: "auto_reset_code", actor: null, new_data: { username: a.username, request_id: requestId, own_device: own } });
-  return own ? { sent: true, code } : { sent: true };
+  return own ? { sent: true, code, adminCode: code } : { sent: true, adminCode: code };
 }
 
 async function requestReset(svc: Svc, body: Record<string, unknown>) {
@@ -205,7 +206,7 @@ async function requestReset(svc: Svc, body: Record<string, unknown>) {
   const { count } = await svc.from("code_requests").select("id", { count: "exact", head: true }).gt("created_at", new Date(now - 3600_000).toISOString());
   if ((count ?? 0) >= REQS_PER_HOUR) throw new HttpError(429, "Şu anda çok fazla talep var. Lütfen biraz sonra tekrar deneyin.");
   // Aynı kişinin açık eski talepleri iptal edilir (eski talep üzerinden kod gönderilemez)
-  await svc.from("code_requests").update({ status: "cancelled", cancel_reason: "Yeni talep oluşturuldu", cancelled_at: new Date(now).toISOString(), push_endpoint: null, push_p256dh: null, push_auth: null })
+  await svc.from("code_requests").update({ status: "cancelled", cancel_reason: "Yeni talep oluşturuldu", cancelled_at: new Date(now).toISOString(), push_endpoint: null, push_p256dh: null, push_auth: null, code_view: null })
     .eq("assistant_id", a.id).in("status", ["pending", "code_issued"]);
   const no = shortNo();
   const { data: row, error } = await svc.from("code_requests").insert({
@@ -214,9 +215,46 @@ async function requestReset(svc: Svc, body: Record<string, unknown>) {
   }).select("id").single();
   if (error || !row) throw new HttpError(500, "Talep kaydedilemedi. Lütfen tekrar deneyin.");
   const auto = await autoOwnCode(svc, a, row.id, own);
-  await notifyPush({ type: "code_request", request_id: row.id }); // yöneticiye talep başına bir bildirim
+  await notifyPush({ type: "code_request", request_id: row.id, code: auto.adminCode ?? null }); // yöneticiye talep başına bir bildirim (kod dahil)
   await svc.from("audit_log").insert({ table_name: "accounts", row_id: a.id, action: "code_request", actor: null, new_data: { username, request_id: row.id, short_no: no, device: !!device, own_device: own, auto_sent: auto.sent } });
   return reply(no, !!device, auto.sent, auto.code ? { code: auto.code, username: a.username } : {});
+}
+
+// ---------------- Yönetici girişi (kilit açıkken Admin Paneli için). E-posta istemciye hiç verilmez.
+async function adminStatus(svc: Svc) {
+  const c = await getAdminConfig(svc);
+  return { lock_enabled: c.lock_enabled, has_username: !!c.username, has_password: c.has_password };
+}
+async function adminLogin(svc: Svc, body: Record<string, unknown>) {
+  const fail = "Kullanıcı adı veya şifre hatalı.";
+  const username = normalizeUsername(body.username);
+  if (!isValidUsername(username)) throw new HttpError(400, fail);
+  const key = "admin:" + username;
+  const lock = await checkLock(svc, key);
+  const c = await getAdminConfig(svc);
+  const email = c.username === username ? await adminEmailOf(svc, c.user_id) : null;
+  let session = null;
+  if (email) session = c.has_password ? await adminPasswordSession(email, String(body.password ?? "")) : await adminPasswordlessSession(svc, email);
+  if (!session) { await registerFail(svc, key, lock); throw new HttpError(400, fail); }
+  await svc.from("account_lockouts").delete().eq("username", key);
+  await svc.from("audit_log").insert({ table_name: "accounts", row_id: null, action: "admin_login", actor: c.user_id, new_data: { username } });
+  return { ok: true, access_token: session.access_token, refresh_token: session.refresh_token };
+}
+// Şifremi unuttum: yöneticinin kayıtlı e-postasına Supabase şifre yenileme e-postası gider (yanıt her durumda aynı)
+async function adminForgot(svc: Svc, body: Record<string, unknown>) {
+  const generic = { ok: true, message: "Kullanıcı adı doğruysa yöneticinin kayıtlı e-posta adresine şifre yenileme bağlantısı gönderildi." };
+  const username = normalizeUsername(body.username);
+  const c = await getAdminConfig(svc);
+  if (!isValidUsername(username) || c.username !== username) return generic;
+  const email = await adminEmailOf(svc, c.user_id);
+  if (!email) return generic;
+  let redirectTo: string | undefined;
+  try { const u = new URL(String(body.redirect_to ?? "")); if (u.protocol === "https:" || u.hostname === "localhost" || u.hostname === "127.0.0.1") redirectTo = u.origin + u.pathname; } catch { /* yok */ }
+  const anon = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { error } = await anon.auth.resetPasswordForEmail(email, redirectTo ? { redirectTo } : undefined);
+  if (error) console.warn("şifre yenileme e-postası gönderilemedi:", error.message);
+  await svc.from("audit_log").insert({ table_name: "accounts", row_id: null, action: "admin_forgot", actor: null, new_data: { sent: !error } });
+  return generic;
 }
 
 Deno.serve(async (req) => {
@@ -229,6 +267,9 @@ Deno.serve(async (req) => {
       case "redeem": return json(req, await redeem(svc, body));
       case "request_reset": return json(req, await requestReset(svc, body));
       case "set_own_username": return json(req, await setOwnUsername(req, svc, body));
+      case "admin_status": return json(req, await adminStatus(svc));
+      case "admin_login": return json(req, await adminLogin(svc, body));
+      case "admin_forgot": return json(req, await adminForgot(svc, body));
       default: throw new HttpError(400, "Bilinmeyen işlem.");
     }
   } catch (e) {

@@ -115,3 +115,37 @@ export async function notifyPush(ev: Record<string, unknown>): Promise<{ results
     return null;
   }
 }
+
+// ---------------- Yönetici hesabı (admin_config + app_admins). E-posta yalnızca sunucuda okunur, istemciye verilmez.
+export type AdminConfig = { user_id: string | null; username: string | null; has_password: boolean; lock_enabled: boolean };
+export async function getAdminConfig(svc: SupabaseClient): Promise<AdminConfig> {
+  const { data } = await svc.from("admin_config").select("user_id, username, has_password, lock_enabled").eq("id", 1).maybeSingle();
+  return (data as AdminConfig) ?? { user_id: null, username: null, has_password: false, lock_enabled: false };
+}
+export async function adminEmailOf(svc: SupabaseClient, userId: string | null): Promise<string | null> {
+  if (!userId) return null;
+  const { data } = await svc.auth.admin.getUserById(userId);
+  return data?.user?.email ?? null;
+}
+// Yönetici şifresi ön ekle saklanır (Supabase 6 karakter alt sınırı); eski ön eksiz şifre de denenir
+export async function adminPasswordSession(email: string, password: string) {
+  const anon = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { auth: { persistSession: false, autoRefreshToken: false } });
+  for (const pw of [STAFF_PW_PREFIX + password, password]) {
+    if (!pw) continue;
+    const { data, error } = await anon.auth.signInWithPassword({ email, password: pw });
+    if (!error && data?.session) return data.session;
+  }
+  return null;
+}
+// Şifresiz yönetici girişi (yalnızca yönetici şifresi yoksa): sunucuda tek kullanımlık bağlantı üretilip doğrulanır
+export async function adminPasswordlessSession(svc: SupabaseClient, email: string) {
+  const { data, error } = await svc.auth.admin.generateLink({ type: "magiclink", email });
+  const hash = (data as any)?.properties?.hashed_token;
+  if (error || !hash) return null;
+  const anon = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { auth: { persistSession: false, autoRefreshToken: false } });
+  const v = await anon.auth.verifyOtp({ token_hash: hash, type: "magiclink" });
+  return v.data?.session ?? null;
+}
+export function randomSecret(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join("");
+}

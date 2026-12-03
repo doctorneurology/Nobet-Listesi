@@ -99,7 +99,7 @@ Deno.serve(async (req) => {
       results.push(await send(db, await subsOf("admin"), {
         title: "Şifre kodu talebi",
         body: `${a.username ?? "?"} (${a.full_name ?? ""}) kod istedi · ${when} · Talep no ${r.short_no} · ` +
-          (r.code_delivered ? "Kod kendi cihazına otomatik gönderildi." : "Kayıtlı cihazı olmadığı için kod gönderilemedi; Kod Talepleri'nden üretin."),
+          (r.code_delivered ? "Kod kendi cihazına otomatik gönderildi" + (/^\d{4,8}$/.test(String(ev.code ?? "")) ? ": " + ev.code : "") + "." : "Kayıtlı cihazı olmadığı için kod gönderilemedi; Kod Talepleri'nden üretin."),
         url: `index.html#kod-talebi=${r.id}`, tag: "kodtalep-" + r.id, icon: "admin-icon-192.png",
       }));
     }

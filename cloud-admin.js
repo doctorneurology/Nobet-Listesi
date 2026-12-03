@@ -832,8 +832,9 @@
       var a = $('ncNewPw1').value, b = $('ncNewPw2').value;
       if (a !== b) { $('ncNewPwErr').textContent = 'Şifreler aynı değil.'; return; }
       if (!a) { $('ncNewPwErr').textContent = 'Şifre boş olamaz.'; return; }
-      var r = await C.getClient().auth.updateUser({ password: C.staffAuthPassword(a) });
-      if (r.error) { $('ncNewPwErr').textContent = C.friendlyError(r.error); return; }
+      try { await C.callFunction('admin-accounts', { action: 'admin_set_password', password: a }); }
+      catch (e) { $('ncNewPwErr').textContent = C.friendlyError(e); return; }
+      S.adminCfg = null;
       NobetCloud.close('ncNewPwModal'); toast('Şifreniz güncellendi', 'ok');
     };
     show('ncNewPwModal');
@@ -878,7 +879,134 @@
     var c = C.getClient(); if (!c) return;
     await handleSession((await c.auth.getSession()).data.session);
     if (S.isAdmin) { if (typeof after === 'function') after(); return; }
+    try { var st = await C.callFunction('account-public', { action: 'admin_status' }); if (st && st.lock_enabled) { openAdminLogin(after); return; } } catch (e) { /* aşağıdaki uyarı */ }
     alertBox('Yönetici alanı açılamadı', 'Sunucuya ulaşılamadı veya bu tarayıcıda personel hesabıyla oturum açık. İnternet bağlantınızı kontrol edip sayfayı yenileyin.');
+  }
+
+
+  // ------------------------------------------------------------------ Yönetici Ayarları
+  // Kullanıcı adı / şifre / "Admin ekranını şifrele". Kilit kapalıyken (varsayılan) admin ekranı şifresiz açılır.
+  // Yönetici e-postası yalnızca sunucuda tutulur; şifre yenileme bağlantısı oraya gider.
+  async function loadAdminCfg() {
+    try { S.adminCfg = await C.callFunction('admin-accounts', { action: 'admin_status' }); }
+    catch (e) { S.adminCfg = { error: C.friendlyError(e) }; }
+    if (isPanelOpen() && S.tab === 'adminset') renderPanel();
+  }
+  function renderAdminSettings() {
+    var a = S.adminCfg;
+    if (!a) { loadAdminCfg(); return '<div class="nc-empty"><i class="fas fa-spinner fa-spin"></i> Yükleniyor…</div>'; }
+    if (a.error) return '<div class="nc-warn">' + esc(a.error) + '</div>';
+    var b = function (on, icon, text, fn, cls) { return '<button class="btn ' + (cls || 'btn-primary') + '" ' + (on ? '' : 'disabled') + ' onclick="NobetCloud.adm(\'' + fn + '\')"><i class="fas ' + icon + '"></i> ' + text + '</button>'; };
+    var ready = !!(a.username && a.has_password);
+    var h = '<div class="nc-info"><b>Durum:</b> Kullanıcı adı: <b>' + (a.username ? esc(a.username) : 'yok') + '</b> · Şifre: <b>' + (a.has_password ? 'var' : 'yok') + '</b> · Admin ekranı: <b>' + (a.lock_enabled ? 'şifreli' : 'şifresiz') + '</b></div>';
+    h += '<h3 class="nc-h3">Admin ekranı</h3><div class="nc-toolbar">' +
+      (a.lock_enabled ? b(true, 'fa-lock-open', 'Admin ekranı şifresini aç', 'lockOff', 'btn-dark') : b(ready, 'fa-lock', 'Admin ekranını şifrele', 'lockOn', 'btn-dark')) +
+      (S.userEmail ? b(true, 'fa-sign-out-alt', 'Yönetici oturumunu kapat', 'logout', 'btn-ghost nc-ghost') : '') + '</div>';
+    h += '<p class="nc-hint">' + (a.lock_enabled ? 'Admin ekranı şifreli: Admin Paneli açılırken kullanıcı adı ve şifre sorulur.' :
+      (ready ? 'Admin ekranı şu an şifresiz açılıyor. "Admin ekranını şifrele"ye basana kadar böyle kalır.' : '"Admin ekranını şifrele", yönetici kullanıcı adı ve şifresi oluşturulunca etkinleşir. O zamana kadar admin ekranı şifresiz açılır.')) + '</p>';
+    h += '<h3 class="nc-h3">Yönetici kullanıcı adı</h3><div class="nc-toolbar">' + (a.username
+      ? b(true, 'fa-user-edit', 'Yönetici kullanıcı adını değiştir', 'setUser') + b(true, 'fa-user-times', 'Yönetici kullanıcı adı ve şifresini kaldır', 'rmUser', 'nc-red')
+      : b(true, 'fa-user-plus', 'Yönetici için kullanıcı adı oluştur', 'setUser')) + '</div>';
+    h += '<h3 class="nc-h3">Yönetici şifresi</h3><div class="nc-toolbar">' + (a.has_password
+      ? b(true, 'fa-key', 'Yönetici şifresini değiştir', 'setPw') + b(true, 'fa-unlock', 'Yönetici şifresini kaldır', 'rmPw', 'nc-red')
+      : b(true, 'fa-key', 'Yönetici için şifre oluştur', 'setPw')) + '</div>';
+    h += '<p class="nc-hint"><i class="fas fa-envelope"></i> Şifrenizi unutursanız giriş penceresindeki "Şifremi unuttum" düğmesi, yöneticinin kayıtlı e-posta adresine şifre yenileme bağlantısı gönderir. ' +
+      'Şifre yoksa yönetici yalnızca kullanıcı adıyla giriş yapabilir.</p>';
+    return h;
+  }
+  // Basit form penceresi; ok(values) hata fırlatırsa pencerede gösterilir
+  function adminForm(title, fields, okText, ok) {
+    ensureModal('ncAdmFormModal', '<div class="modal-content nc-modal-sm">' +
+      '<div class="modal-header"><h2><i class="fas fa-user-shield" style="color:var(--primary)"></i> ' + esc(title) + '</h2><span class="close-modal" onclick="NobetCloud.close(\'ncAdmFormModal\')">&times;</span></div>' +
+      '<form id="ncAdmForm">' + fields.map(function (f) {
+        return '<label class="nc-label">' + esc(f.label) + '</label><input class="nc-input" id="ncAF_' + f.id + '" type="' + (f.type || 'text') + '" autocomplete="' + (f.ac || 'off') + '" autocapitalize="none" spellcheck="false" maxlength="64" value="' + esc(f.value || '') + '">';
+      }).join('') + (fields.length ? '' : '<p>' + esc(okText.msg || '') + '</p>') +
+      '<div id="ncAdmFormErr" class="nc-err"></div>' +
+      '<div class="nc-row-end"><button type="button" class="btn btn-ghost nc-ghost" onclick="NobetCloud.close(\'ncAdmFormModal\')">Vazgeç</button><button type="submit" class="btn btn-primary" id="ncAdmFormOk">' + esc(okText.text || okText) + '</button></div></form></div>');
+    $('ncAdmForm').onsubmit = async function (ev) {
+      ev.preventDefault();
+      var v = {}; fields.forEach(function (f) { v[f.id] = $('ncAF_' + f.id).value; });
+      var btn = $('ncAdmFormOk'); btn.disabled = true; $('ncAdmFormErr').textContent = '';
+      try { await ok(v); NobetCloud.close('ncAdmFormModal'); }
+      catch (e) { $('ncAdmFormErr').textContent = e && e.message && !e.status ? e.message : C.friendlyError(e); }
+      finally { btn.disabled = false; }
+    };
+    show('ncAdmFormModal');
+    setTimeout(function () { var x = fields.length ? $('ncAF_' + fields[0].id) : null; if (x) x.focus(); }, 50);
+  }
+  function needCurrent() { return !!(S.adminCfg && S.adminCfg.has_password && !S.userEmail); }
+  var CUR_FIELD = { id: 'cur', label: 'Mevcut yönetici şifresi (onay için)', type: 'password', ac: 'current-password' };
+  async function admCall(action, extra, msg) {
+    var r = await C.callFunction('admin-accounts', Object.assign({ action: action }, extra || {}));
+    if (r && r.access_token) await adminUseSession(r);
+    S.adminCfg = { username: r.username, has_password: r.has_password, lock_enabled: r.lock_enabled };
+    renderPanel(); if (msg) toast(msg, 'ok');
+  }
+  function adm(fn) {
+    var a = S.adminCfg || {}, cur = needCurrent() ? [CUR_FIELD] : [];
+    if (fn === 'setUser') return adminForm(a.username ? 'Yönetici Kullanıcı Adını Değiştir' : 'Yönetici Kullanıcı Adı Oluştur',
+      [{ id: 'u', label: 'Yönetici kullanıcı adı', value: a.username || '', ac: 'username' }].concat(cur), 'Kaydet', function (v) {
+        return admCall('admin_set_username', { username: v.u, current_password: v.cur }, 'Yönetici kullanıcı adı kaydedildi');
+      });
+    if (fn === 'setPw') return adminForm(a.has_password ? 'Yönetici Şifresini Değiştir' : 'Yönetici Şifresi Oluştur',
+      cur.concat([{ id: 'p1', label: 'Yeni şifre', type: 'password', ac: 'new-password' }, { id: 'p2', label: 'Yeni şifre (tekrar)', type: 'password', ac: 'new-password' }]), 'Kaydet', function (v) {
+        if (!v.p1) throw new Error('Şifre boş olamaz.');
+        if (v.p1 !== v.p2) throw new Error('Şifreler aynı değil.');
+        return admCall('admin_set_password', { password: v.p1, current_password: v.cur }, 'Yönetici şifresi kaydedildi');
+      });
+    if (fn === 'rmPw') return adminForm('Yönetici Şifresini Kaldır', cur, { text: 'Şifreyi kaldır', msg: 'Yönetici şifresi kaldırılacak; admin ekranı şifreliyse şifresi de açılır. Devam edilsin mi?' }, function (v) {
+      return admCall('admin_remove_password', { current_password: v.cur }, 'Yönetici şifresi kaldırıldı');
+    });
+    if (fn === 'rmUser') return adminForm('Yönetici Kullanıcı Adı ve Şifresini Kaldır', cur, { text: 'Kaldır', msg: 'Yönetici kullanıcı adı ve şifresi kaldırılacak; admin ekranı şifreliyse şifresi de açılır. Devam edilsin mi?' }, function (v) {
+      return admCall('admin_remove_username', { current_password: v.cur }, 'Yönetici kullanıcı adı ve şifresi kaldırıldı');
+    });
+    if (fn === 'lockOn') return adminForm('Admin Ekranını Şifrele', [{ id: 'pw', label: 'Yönetici şifresi', type: 'password', ac: 'current-password' }],
+      { text: 'Şifrele', msg: '' }, function (v) {
+        return admCall('admin_set_lock', { enabled: true, password: v.pw }, 'Admin ekranı şifrelendi; bu tarayıcıda yönetici oturumu açıldı');
+      });
+    if (fn === 'lockOff') return adminForm('Admin Ekranı Şifresini Aç', [], { text: 'Şifreyi aç', msg: 'Admin ekranı yeniden şifresiz açılacak. Devam edilsin mi?' }, function () {
+      return admCall('admin_set_lock', { enabled: false }, 'Admin ekranı şifresiz açılıyor');
+    });
+    if (fn === 'logout') return logout();
+  }
+  async function adminUseSession(r) {
+    var c = C.getClient();
+    var s = await c.auth.setSession({ access_token: r.access_token, refresh_token: r.refresh_token });
+    if (s.error) throw s.error;
+    C.setToken(r.access_token);
+    await handleSession(s.data.session);
+  }
+  // Admin ekranı şifreliyken: kullanıcı adı + şifre (şifre yoksa yalnızca kullanıcı adı) ve "Şifremi unuttum"
+  function openAdminLogin(after) {
+    ensureModal('ncAdmLoginModal', '<div class="modal-content nc-modal-sm">' +
+      '<div class="modal-header"><h2><i class="fas fa-user-shield" style="color:var(--primary)"></i> Yönetici Girişi</h2><span class="close-modal" onclick="NobetCloud.close(\'ncAdmLoginModal\')">&times;</span></div>' +
+      '<form id="ncAdmLoginForm" autocomplete="on"><label class="nc-label">Kullanıcı adı</label><input class="nc-input" id="ncAdmUser" autocomplete="username" autocapitalize="none" spellcheck="false" required>' +
+      '<label class="nc-label">Şifre</label><input class="nc-input" type="password" id="ncAdmPw" autocomplete="current-password">' +
+      '<div id="ncAdmErr" class="nc-err"></div>' +
+      '<div class="nc-row-end"><button type="button" class="btn btn-ghost nc-ghost" id="ncAdmForgot">Şifremi unuttum</button><button type="submit" class="btn btn-primary" id="ncAdmGo"><i class="fas fa-sign-in-alt"></i> Giriş</button></div></form></div>');
+    var err = $('ncAdmErr');
+    $('ncAdmLoginForm').onsubmit = async function (ev) {
+      ev.preventDefault(); err.textContent = ''; err.style.color = '';
+      var btn = $('ncAdmGo'); btn.disabled = true;
+      try {
+        var r = await C.callFunction('account-public', { action: 'admin_login', username: C.normalizeUsername($('ncAdmUser').value), password: $('ncAdmPw').value });
+        await adminUseSession(r);
+        $('ncAdmPw').value = '';
+        NobetCloud.close('ncAdmLoginModal');
+        if (S.isAdmin) { toast('Yönetici girişi yapıldı', 'ok'); if (typeof after === 'function') after(); }
+      } catch (e) { err.textContent = C.friendlyError(e); }
+      finally { btn.disabled = false; }
+    };
+    $('ncAdmForgot').onclick = async function () {
+      var u = C.normalizeUsername($('ncAdmUser').value);
+      if (!u) { err.style.color = ''; err.textContent = 'Önce yönetici kullanıcı adınızı yazın.'; return; }
+      try {
+        var r = await C.callFunction('account-public', { action: 'admin_forgot', username: u, redirect_to: location.origin + location.pathname });
+        err.style.color = '#166534'; err.textContent = r.message || 'Şifre yenileme bağlantısı gönderildi.';
+      } catch (e) { err.style.color = ''; err.textContent = C.friendlyError(e); }
+    };
+    show('ncAdmLoginModal');
+    setTimeout(function () { var x = $('ncAdmUser'); if (x) x.focus(); }, 50);
   }
 
   // ------------------------------------------------------------------ YÖNETİM PANELİ
@@ -907,13 +1035,14 @@
     ['joker', 'fa-sort-amount-down', 'Joker Öncelik Sıralaması'],
     ['rules', 'fa-map-marker-alt', 'Nöbet Yerleri ve Jokerler'],
     ['backup', 'fa-file-export', 'Yedekleme'],
-    ['audit', 'fa-history', 'Değişiklik Kaydı']
+    ['audit', 'fa-history', 'Değişiklik Kaydı'],
+    ['adminset', 'fa-user-shield', 'Yönetici Ayarları']
   ];
   // Üst düzey düğmeler; birden çok alt sekmesi olanlar içte ikinci bir sıra gösterir
   var GROUPS = [
     ['assistants', 'fa-user-md', 'Asistanlar', ['assistants']],
     ['places', 'fa-map-marked-alt', 'Çalışma ve Nöbet Yerleri', ['special', 'work', 'rules', 'joker']],
-    ['settings', 'fa-cog', 'Ayarlar', ['backup', 'audit']]
+    ['settings', 'fa-cog', 'Ayarlar', ['backup', 'audit', 'adminset']]
   ];
   var GROUP_LAST = {};
   function groupOf(leaf) { for (var i = 0; i < GROUPS.length; i++) if (GROUPS[i][3].indexOf(leaf) >= 0) return GROUPS[i]; return GROUPS[0]; }
@@ -1023,11 +1152,12 @@
     else if (S.tab === 'joker') body.innerHTML = renderJoker();
     else if (S.tab === 'rules') body.innerHTML = renderRules();
     else if (S.tab === 'backup') body.innerHTML = renderBackup();
+    else if (S.tab === 'adminset') body.innerHTML = renderAdminSettings();
     else if (S.tab === 'audit') {
       if (!S.isAdmin) body.innerHTML = '<div class="nc-empty"><i class="fas fa-lock"></i> Değişiklik kaydı kişisel bilgiler içerdiği için yalnızca <a href="#" onclick="NobetCloud.openLogin(function(){NobetCloud.openAdminPanel(\'audit\')});return false;">yönetici girişiyle</a> görüntülenir. Kayıt her durumda tutulmaya devam eder.</div>';
       else { body.innerHTML = '<div class="nc-empty"><i class="fas fa-spinner fa-spin"></i></div>'; loadAudit(); }
     }
-    bindDnD();
+    bindDnD(); bindSenDrag();
   }
 
   // ---- Şifre kodu talepleri ("Kod İste"): Bekliyor → Kod Üretildi → Tamamlandı / İptal Edildi
@@ -1058,6 +1188,7 @@
       h += '<div class="nc-item" id="ncCR-' + q.id + '"><span class="nc-name">' + esc(a.full_name || '?') + (a.username ? '<small>@' + esc(a.username) + '</small>' : '') + '</span>' +
         '<span class="nc-muted" style="font-size:.8rem">' + esc(C.fmtDateTime(q.created_at)) + ' · Talep no <b>' + esc(q.short_no) + '</b> · ' +
         (q.has_device ? '<i class="fas fa-bell" title="Talep eden cihaz bildirim alabiliyor"></i>' : '<i class="fas fa-bell-slash" title="Talep eden cihaz bildirim alamıyor; kod size gösterilir"></i>') + '</span>' + reqStatus(q) +
+        (live && S.reqCodes && S.reqCodes[q.id] ? '<span class="nc-badge" style="background:#0f172a;color:#fff;font-size:.85rem;letter-spacing:2px" title="Kişiye üretilen kod">Kod: ' + esc(S.reqCodes[q.id]) + '</span>' : '') +
         (live ? '<span class="nc-btns"><button class="btn btn-primary" style="padding:5px 10px;font-size:.8rem" onclick="NobetCloud.issueReqCode(\'' + q.id + '\')"><i class="fas fa-paper-plane"></i> ' + (q.status === 'code_issued' ? 'Yeniden Kod Üret' : 'Kod Üret ve Gönder') + '</button>' +
           '<button class="btn btn-ghost nc-ghost" style="padding:5px 10px;font-size:.8rem" onclick="NobetCloud.cancelReq(\'' + q.id + '\')">İptal</button></span>' : '') +
         '</div>';
@@ -1073,10 +1204,10 @@
       (q.has_device ? '' : ' Bu cihaz bildirim alamıyor; kod size gösterilecek, kişiye kendiniz iletin.'), async function () {
       try {
         var r = await C.callFunction('admin-accounts', { action: 'issue_request_code', request_id: id });
-        if (r.delivered) alertBox('Kod gönderildi', 'Kod yalnızca talebi oluşturan cihaza bildirim olarak gönderildi (talep no ' + r.short_no + '). Kod size gösterilmez; son geçerlilik: ' + C.fmtDateTime(r.expires_at) + '.');
+        if (r.delivered) alertBox('Kod gönderildi', 'Kod ' + r.code + ' yalnızca talebi oluşturan cihaza bildirim olarak gönderildi (talep no ' + r.short_no + '). Son geçerlilik: ' + C.fmtDateTime(r.expires_at) + '.');
         else showCodes([r], 'Şifre Kodu (cihaza ulaşılamadı)');
       } catch (e) { alertBox('Kod üretilemedi', C.friendlyError(e)); }
-      fetchDefinitions();
+      fetchDefinitions().then(loadReqCodes);
     });
   }
   function cancelReq(id) {
@@ -1093,6 +1224,7 @@
     if (!S.isAdmin) return;
     var q = findReq(id);
     if (q && !((q.status === 'pending' || q.status === 'code_issued') && !reqExpired(q))) S.showReqHistory = true; // kapanmış talep de görünsün
+    S.showCodeBtns = true; markCodesSeen(); loadReqCodes();
     openAdminPanel('assistants');
     setTimeout(function () {
       var el = document.getElementById('ncCR-' + id) || document.getElementById('ncCodeReqs');
@@ -1122,37 +1254,49 @@
     if (a.account_status === 'pending') return '<span class="nc-badge amber">Aktivasyon bekliyor</span>';
     return '<span class="nc-badge gray">Hesap yok</span>';
   }
+  // Kod düğmesi: yeni kod talebi gelince (bu cihazda düğmeye basılana kadar) kırmızı, değilse gri
+  var CODE_SEEN_KEY = 'ncCodeSeenAt';
+  function codeSeenAt() { try { return +localStorage.getItem(CODE_SEEN_KEY) || 0; } catch (e) { return 0; } }
+  function codeAlertCount() {
+    var seen = codeSeenAt();
+    return ((S.defs && S.defs.code_requests) || []).filter(function (q) { return new Date(q.created_at).getTime() > seen; }).length;
+  }
+  function markCodesSeen() { try { localStorage.setItem(CODE_SEEN_KEY, String(Date.now())); } catch (e) {} }
+  async function loadReqCodes() {
+    try {
+      var r = await C.callFunction('admin-accounts', { action: 'list_request_codes' });
+      S.reqCodes = {}; (r.codes || []).forEach(function (x) { S.reqCodes[x.request_id] = x.code; });
+      if (isPanelOpen() && S.tab === 'assistants') renderPanel();
+    } catch (e) { console.warn('Kodlar okunamadı:', e); }
+  }
   function renderAssistants() {
     var list = (S.defs.assistants || []).slice().sort(byOrder);
     var act = list.filter(function (a) { return a.is_active; });
     var pas = list.filter(function (a) { return !a.is_active; });
     var noAccount = act.filter(function (a) { return a.account_status !== 'active'; }).length;
-    var h = '';
-    h += '<div class="nc-toolbar"><input class="nc-input" id="ncNewAsName" placeholder="Ad Soyad yazıp Ekle\'ye basın" onkeydown="if(event.key===\'Enter\')NobetCloud.addAssistant()">' +
-      '<button class="btn btn-success" onclick="NobetCloud.addAssistant()"><i class="fas fa-plus"></i> Ekle</button></div>';
-    // Kod üretme düğmeleri tek "Kod" düğmesinin altında
-    h += '<div class="nc-toolbar"><button class="btn nc-red" onclick="NobetCloud.openMessagesPanel()"><i class="fas fa-envelope-open-text"></i> Asistanlardan Gelen İstekler</button>' +
+    var alertN = codeAlertCount();
+    var h = '<div class="nc-toolbar"><button class="btn nc-red" onclick="NobetCloud.openMessagesPanel()"><i class="fas fa-envelope-open-text"></i> Asistanlardan Gelen İstekler</button>' +
       '<button class="btn" style="background:#0d9488;color:#fff" onclick="window.SonDakika && SonDakika.open()"><i class="fas fa-user-clock"></i> Son Dakika İzni</button>' +
-      '<button class="btn btn-primary" onclick="NobetCloud.toggleCodes()"><i class="fas ' + (S.showCodeBtns ? 'fa-chevron-up' : 'fa-id-card') + '"></i> Kod</button>' +
+      '<button class="btn ' + (alertN ? 'nc-red' : 'nc-gray') + '" onclick="NobetCloud.toggleCodes()" title="' + (alertN ? 'Yeni kod talebi var' : 'Kod işlemleri') + '"><i class="fas ' + (S.showCodeBtns ? 'fa-chevron-up' : 'fa-id-card') + '"></i> Kod' + (alertN ? ' <span class="nc-count" style="background:#fff;color:#b91c1c">' + alertN + '</span>' : '') + '</button>' +
       '<span id="ncPeriodQuick">' + periodQuickHtml() + '</span></div>';
     if (S.showCodeBtns) {
-      h += '<div class="nc-toolbar nc-subbox"><button class="btn btn-primary" onclick="NobetCloud.bulkActivation()" ' + (noAccount ? '' : 'disabled') + '><i class="fas fa-id-card"></i> Hesabı olmayanlara aktivasyon kodu üret (' + noAccount + ')</button>' +
-        '<button class="btn btn-primary" onclick="NobetCloud.allCodes()" ' + (act.length ? '' : 'disabled') + ' title="Hesabı olmayanlara aktivasyon kodu, hesabı olanlara şifre sıfırlama kodu"><i class="fas fa-users"></i> Tüm personele kod üret (' + act.length + ')</button></div>';
+      h += '<div class="nc-subbox" style="margin-bottom:10px"><div class="nc-toolbar">' +
+        '<button class="btn btn-primary" onclick="NobetCloud.openCodeGen()" ' + (act.length ? '' : 'disabled') + '><i class="fas fa-user-check"></i> Asistanlara kod üret</button>' +
+        '<button class="btn btn-primary" onclick="NobetCloud.bulkActivation()" ' + (noAccount ? '' : 'disabled') + ' title="Hesabı olmayan asistanlara aktivasyon kodu"><i class="fas fa-id-card"></i> Kodu olmayanlara kod üret (' + noAccount + ')</button></div>' +
+        (codeRequestsHtml() || '<p class="nc-hint" style="margin:6px 0 0"><i class="fas fa-key"></i> Son 7 günde kod talebi yok.</p>') + '</div>';
     }
-    h += codeRequestsHtml();
-    // Aktif asistan listesi açılır düğmenin içinde (panel sade kalsın); açık/kapalı durumu oturum boyunca korunur
-    // Pasif asistanlar da aynı biçimde açılır kutuda; iki düğme yan yana
-    h += '<div class="nc-toolbar"><button class="btn btn-dark" onclick="NobetCloud.toggleActiveList()"><i class="fas ' + (S.showActive ? 'fa-chevron-up' : 'fa-chevron-down') + '"></i> Aktif Asistanlar <span class="nc-count" style="background:#fff;color:#0f172a">' + act.length + '</span></button>' +
-      '<button class="btn btn-dark" onclick="NobetCloud.togglePassiveList()"><i class="fas ' + (S.showPassive ? 'fa-chevron-up' : 'fa-chevron-down') + '"></i> Pasif Asistanlar <span class="nc-count" style="background:#fff;color:#0f172a">' + pas.length + '</span></button>' +
-      '<button class="btn btn-dark" onclick="NobetCloud.toggleSeniority()"><i class="fas ' + (S.showSeniority ? 'fa-chevron-up' : 'fa-sort-amount-down') + '"></i> Kıdem Düzenle</button></div>';
-    if (S.showSeniority) h += '<h3 class="nc-h3">Kıdem Sırası</h3>' + renderSeniority();
-    if (S.showActive) {
-      h += '<p class="nc-hint"><i class="fas fa-arrows-alt-v"></i> Sırayı değiştirmek için satırı tutup sürükleyin veya oklara basın. Bu sıra "Asistan Seç" ekranında kullanılır.</p>';
-      h += '<div class="nc-list" data-dnd="assistants">' + act.map(function (a, i) { return assistantRow(a, i, act.length); }).join('') + '</div>';
-    }
-    if (S.showPassive) {
-      if (S.showActive) h += '<h3 class="nc-h3">Pasif Asistanlar</h3>';
-      h += pas.length ? '<div class="nc-list">' + pas.map(function (a) { return assistantRow(a, -1, 0); }).join('') + '</div>' : '<div class="nc-empty">Pasif asistan yok.</div>';
+    // Asistan listesi: aktif ve pasif tüm asistanlar tek listede; ekleme kutusu ve kıdem düzenleme bu alanda
+    h += '<div class="nc-toolbar"><button class="btn btn-dark" onclick="NobetCloud.toggleAsList()"><i class="fas ' + (S.showAsList ? 'fa-chevron-up' : 'fa-chevron-down') + '"></i> Asistan Listesi <span class="nc-count" style="background:#fff;color:#0f172a">' + list.length + '</span></button></div>';
+    if (S.showAsList) {
+      h += '<div class="nc-subbox">' +
+        '<div class="nc-toolbar"><input class="nc-input" id="ncNewAsName" placeholder="Ad Soyad yazıp Ekle\'ye basın" onkeydown="if(event.key===\'Enter\')NobetCloud.addAssistant()">' +
+        '<button class="btn btn-success" onclick="NobetCloud.addAssistant()"><i class="fas fa-plus"></i> Ekle</button>' +
+        '<button class="btn btn-dark" onclick="NobetCloud.toggleSeniority()"><i class="fas ' + (S.showSeniority ? 'fa-chevron-up' : 'fa-sort-amount-down') + '"></i> Kıdem Düzenle</button></div>';
+      if (S.showSeniority) h += '<h3 class="nc-h3">Kıdem Sırası</h3>' + renderSeniority();
+      h += '<p class="nc-hint"><i class="fas fa-arrows-alt-v"></i> Aktif asistanların sırasını satırı tutup sürükleyerek veya oklarla değiştirin. Bu sıra "Asistan Seç" ekranında kullanılır. Pasif asistanlar listenin sonunda belirtilir.</p>' +
+        '<div class="nc-list" data-dnd="assistants">' + act.map(function (a, i) { return assistantRow(a, i, act.length); }).join('') + '</div>' +
+        (pas.length ? '<div class="nc-list" style="margin-top:6px">' + pas.map(function (a) { return assistantRow(a, -1, 0); }).join('') + '</div>' : '') +
+        '</div>';
     }
     return h;
   }
@@ -1350,14 +1494,49 @@
     });
   }
 
+  function activeAssistants() { return (S.defs.assistants || []).filter(function (a) { return a.is_active; }).sort(byOrder); }
+  function openCodeGen() {
+    S.genSel = {}; S.genQ = '';
+    ensureModal('ncGenModal', '<div class="modal-content nc-modal-sm" style="max-width:560px">' +
+      '<div class="modal-header"><h2><i class="fas fa-id-card" style="color:var(--primary)"></i> Asistanlara Kod Üret</h2><span class="close-modal" onclick="NobetCloud.close(\'ncGenModal\')">&times;</span></div>' +
+      '<input class="nc-input" id="ncGenSearch" placeholder="Ad veya kullanıcı adı yazarak arayın…" oninput="NobetCloud.genFilter(this.value)">' +
+      '<div class="nc-toolbar" style="margin:8px 0"><button class="btn btn-ghost nc-ghost" onclick="NobetCloud.genAll(true)"><i class="fas fa-check-double"></i> Tümünü seç</button>' +
+      '<button class="btn btn-ghost nc-ghost" onclick="NobetCloud.genAll(false)"><i class="fas fa-times"></i> Seçimi temizle</button></div>' +
+      '<div id="ncGenList" class="nc-genlist"></div>' +
+      '<p class="nc-hint">Hesabı aktif olana 24 saat geçerli şifre sıfırlama kodu, hesabı olmayana 72 saat geçerli aktivasyon kodu üretilir. Önceki kullanılmamış kodlar geçersiz olur.</p>' +
+      '<div class="nc-row-end"><button class="btn btn-ghost nc-ghost" onclick="NobetCloud.close(\'ncGenModal\')">Vazgeç</button><button class="btn btn-primary" id="ncGenGo" onclick="NobetCloud.genGo()"></button></div></div>');
+    renderGenList(); show('ncGenModal');
+    setTimeout(function () { var x = $('ncGenSearch'); if (x) x.focus(); }, 50);
+  }
+  function genVisible() {
+    var q = lc(S.genQ || '');
+    return activeAssistants().filter(function (a) { return !q || lc(a.full_name).indexOf(q) >= 0 || String(a.username || '').indexOf(q) >= 0; });
+  }
+  function renderGenList() {
+    var vis = genVisible();
+    $('ncGenList').innerHTML = vis.length ? vis.map(function (a) {
+      return '<label class="nc-genitem"><input type="checkbox" ' + (S.genSel[a.id] ? 'checked' : '') + ' onchange="NobetCloud.genPick(\'' + a.id + '\',this.checked)">' +
+        '<span class="nc-name">' + esc(a.full_name) + (a.username ? '<small>@' + esc(a.username) + '</small>' : '') + '</span>' + accountBadge(a) + '</label>';
+    }).join('') : '<div class="nc-empty">Eşleşen asistan yok.</div>';
+    var n = Object.keys(S.genSel).filter(function (k) { return S.genSel[k]; }).length;
+    var go = $('ncGenGo'); go.innerHTML = '<i class="fas fa-key"></i> Seçilenlere kod üret (' + n + ')'; go.disabled = !n;
+  }
+  function genGo() {
+    var list = activeAssistants().filter(function (a) { return S.genSel[a.id]; });
+    if (!list.length) return;
+    NobetCloud.close('ncGenModal');
+    genCodes(list, list.length === 1 ? 'Kod Üret' : 'Seçilenlere Kod Üret');
+  }
   // Tüm aktif personel: hesabı olmayana aktivasyon kodu, hesabı olana şifre sıfırlama kodu
   function allCodes() {
     if (!S.isAdmin) return openLogin(function () { openAdminPanel('assistants'); allCodes(); });
-    var act = (S.defs.assistants || []).filter(function (a) { return a.is_active; }).sort(byOrder);
+    genCodes(activeAssistants(), 'Tüm Personele Kod Üret');
+  }
+  function genCodes(act, title) {
     var noAcc = act.filter(function (a) { return a.account_status !== 'active'; });
     var withAcc = act.filter(function (a) { return a.account_status === 'active'; });
     if (!act.length) return;
-    confirmBox('Tüm Personele Kod Üret', act.length + ' aktif personel için kod üretilecek: ' +
+    confirmBox(title, act.length + ' asistan için kod üretilecek: ' +
       noAcc.length + ' kişiye 72 saat geçerli aktivasyon kodu, ' + withAcc.length + ' kişiye 24 saat geçerli şifre sıfırlama kodu. ' +
       'Önceki kullanılmamış kodlar geçersiz olur. Hesabı olanların mevcut şifresi, yeni şifre belirleyene kadar çalışmaya devam eder. Devam edilsin mi?', async function () {
       var results = [];
@@ -1584,25 +1763,85 @@
     if (st.ties[k]) delete st.ties[k]; else st.ties[k] = true;
     writeSeniority(st.order, st.ties);
   }
+  function senGroups() {
+    var st = seniorityState(), g = [];
+    st.order.forEach(function (n, i) { if (i > 0 && st.ties[lc(n)]) g[g.length - 1].push(n); else g.push([n]); });
+    return g;
+  }
+  function writeGroups(groups) {
+    groups = groups.filter(function (x) { return x && x.length; });
+    var order = [], ties = {};
+    groups.forEach(function (x) { x.forEach(function (n, k) { order.push(n); if (k > 0) ties[lc(n)] = true; }); });
+    return writeSeniority(order, ties);
+  }
+  function senRow(gi, dir) { var g = senGroups(), j = gi + dir; if (j < 0 || j >= g.length) return; g.splice(j, 0, g.splice(gi, 1)[0]); writeGroups(g); }
+  function senMerge(gi) { var g = senGroups(); if (gi < 1 || !g[gi]) return; g[gi - 1] = g[gi - 1].concat(g[gi]); g.splice(gi, 1); writeGroups(g); }
+  function senSplit(name) {
+    var g = senGroups();
+    for (var a = 0; a < g.length; a++) { var k = g[a].indexOf(name); if (k >= 0 && g[a].length > 1) { g[a].splice(k, 1); g.splice(a + 1, 0, [name]); return writeGroups(g); } }
+  }
+  // Bırakma: başka bir isme → onunla eşit kıdem; satıra → o satıra; satırlar arasındaki boşluğa → yeni kıdem düzeyi
+  function senDrop(name, target) {
+    var g = senGroups().map(function (x) { return x.slice(); });
+    var tName = target.getAttribute('data-name'), tRow = target.getAttribute('data-row'), tGap = target.getAttribute('data-gap');
+    if (tName === name) return;
+    g.forEach(function (x) { var k = x.indexOf(name); if (k >= 0) x.splice(k, 1); });
+    if (tName != null) { g.forEach(function (x) { var k = x.indexOf(tName); if (k >= 0) x.splice(k + 1, 0, name); }); }
+    else if (tRow != null) { if (g[+tRow]) g[+tRow].push(name); }
+    else if (tGap != null) { g.splice(+tGap, 0, [name]); }
+    writeGroups(g);
+  }
+  function bindSenDrag() {
+    var box = document.querySelector('#ncPanelBody .nc-sen2'); if (!box) return;
+    box.querySelectorAll('.nc-sen-chip').forEach(function (chip) {
+      chip.addEventListener('pointerdown', function (e) {
+        if (e.target.closest('button') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+        e.preventDefault();
+        var name = chip.getAttribute('data-name'), sx = e.clientX, sy = e.clientY, ghost = null, over = null, started = false;
+        var scroller = box.closest('.modal-content') || document.scrollingElement;
+        var move = function (ev) {
+          if (!started && Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 6) return;
+          if (!started) { started = true; ghost = chip.cloneNode(true); ghost.classList.add('nc-sen-ghost'); document.body.appendChild(ghost); chip.classList.add('dragging'); }
+          ghost.style.left = ev.clientX + 'px'; ghost.style.top = ev.clientY + 'px';
+          var el = document.elementFromPoint(ev.clientX, ev.clientY);
+          var t = el && el.closest ? (el.closest('.nc-sen-chip') || el.closest('.nc-sen-gap') || el.closest('.nc-sen-row')) : null;
+          if (t === chip || (t && !box.contains(t))) t = null;
+          if (over !== t) { if (over) over.classList.remove('drop-target'); over = t; if (over) over.classList.add('drop-target'); }
+          if (scroller) { if (ev.clientY < 70) scroller.scrollTop -= 14; else if (ev.clientY > window.innerHeight - 70) scroller.scrollTop += 14; }
+        };
+        var end = function () {
+          document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', end); document.removeEventListener('pointercancel', end);
+          if (ghost) ghost.remove(); chip.classList.remove('dragging');
+          if (over) over.classList.remove('drop-target');
+          if (started && over) senDrop(name, over);
+        };
+        document.addEventListener('pointermove', move); document.addEventListener('pointerup', end); document.addEventListener('pointercancel', end);
+      });
+    });
+  }
   function renderSeniority() {
     var st = seniorityState();
     if (!st.order.length) return '<div class="nc-empty">2. Asistanlar sayfasında nöbet yeri işaretli kişi yok. Kıdem sırası, bu sayfada nöbet tutacak kişilerden oluşturulur.</div>';
-    var h = '<p class="nc-hint"><i class="fas fa-info-circle"></i> En kıdemli en üstte. Sırayı sürükleyerek veya oklarla değiştirin. <i class="fas fa-equals"></i> düğmesi kişiyi <b>üstündekiyle eşit kıdemli</b> yapar. ' +
-      'Takvimden Aktar\'da aynı güne aynı nöbet yerini isteyenlerden kıdemlisinin isteği aktarılır; eşit kıdemlilerde seçim size sorulur. (Yalnızca istenen günler için; istenmeyen ve izinli günler etkilenmez.)</p>';
-    if (st.added.length && st.saved) h += '<p class="nc-warn"><i class="fas fa-user-plus"></i> Sıraya yeni eklenen (en sonda): ' + st.added.map(esc).join(', ') + '. Yerlerini düzenleyin.</p>';
+    var g = senGroups();
+    var h = '<p class="nc-hint"><i class="fas fa-info-circle"></i> En kıdemli en üstte; yeni eklenen asistan en çömez olarak en alta eklenir. İsmi fareyle tutup sürükleyin ya da parmağınızla basılı tutup taşıyın: ' +
+      'başka bir ismin üstüne bırakırsanız <b>eşit kıdem</b> olur, satırlar arasındaki boşluğa bırakırsanız <b>yeni kıdem sırası</b> açılır. Satırı oklarla taşıyabilir, satırlar arasındaki <b style="color:#dc2626">=</b> ile iki sırayı eşitleyebilir, isimdeki × ile eşitlikten çıkarabilirsiniz. ' +
+      'Takvimden Aktar\'da aynı güne aynı nöbet yerini isteyenlerden kıdemlisinin isteği aktarılır; eşit kıdemlilerde seçim size sorulur.</p>';
+    if (st.added.length && st.saved) h += '<p class="nc-warn"><i class="fas fa-user-plus"></i> En çömez olarak eklendi: ' + st.added.map(esc).join(', ') + '.</p>';
     if (!st.saved) h += '<p class="nc-warn"><i class="fas fa-exclamation-triangle"></i> Kıdem sırası henüz düzenlenmedi; şimdilik 2. Asistanlar sırası gösteriliyor. Bir değişiklik yaptığınızda kaydedilir.</p>';
-    h += '<div class="nc-list" data-dnd="seniority">' + st.order.map(function (n, i) {
-      var tied = i > 0 && st.ties[lc(n)], p = st.people[lc(n)];
-      return '<div class="nc-item nc-sen' + (tied ? ' tied' : '') + '" draggable="true" data-id="' + esc(n) + '">' +
-        '<span class="nc-handle"><i class="fas fa-grip-vertical"></i></span>' +
-        '<span class="nc-arrows"><button ' + (i === 0 ? 'disabled' : '') + ' title="Yukarı" onclick="NobetCloud.senMove(' + i + ',-1)"><i class="fas fa-chevron-up"></i></button>' +
-        '<button ' + (i === st.order.length - 1 ? 'disabled' : '') + ' title="Aşağı" onclick="NobetCloud.senMove(' + i + ',1)"><i class="fas fa-chevron-down"></i></button></span>' +
-        '<span class="nc-senlv" title="Kıdem düzeyi">' + st.level[lc(n)] + '</span>' +
-        '<span class="nc-name">' + esc(n) + '<small>' + esc((p && p.places || []).join(', ')) + '</small></span>' +
-        (tied ? '<span class="nc-badge amber">Üstündekiyle eşit</span>' : '') +
-        '<span class="nc-actions">' + (i > 0 ? '<button title="' + (tied ? 'Eşit kıdemi kaldır' : 'Üstündekiyle eşit kıdem yap') + '" class="' + (tied ? 'warn' : '') + '" onclick="NobetCloud.senTie(' + i + ')"><i class="fas fa-equals"></i></button>' : '') + '</span>' +
-        '</div>';
-    }).join('') + '</div>';
+    h += '<div class="nc-sen2"><div class="nc-sen-gap" data-gap="0"></div>';
+    g.forEach(function (grp, gi) {
+      if (gi > 0) h += '<div class="nc-sen-gap" data-gap="' + gi + '"><button class="nc-sen-merge" title="Üstteki sırayla eşit kıdem yap" onclick="NobetCloud.senMerge(' + gi + ')">=</button></div>';
+      h += '<div class="nc-sen-row" data-row="' + gi + '"><span class="nc-senlv" title="Kıdem sırası">' + (gi + 1) + '</span><div class="nc-sen-chips">' +
+        grp.map(function (n, k) {
+          var p = st.people[lc(n)], pl = (p && p.places || []).join(', ');
+          return (k ? '<span class="nc-sen-eq" title="Eşit kıdem">=</span>' : '') +
+            '<span class="nc-sen-chip" data-name="' + esc(n) + '" title="' + esc(pl) + '"><i class="fas fa-grip-vertical" style="color:#94a3b8"></i>' + esc(n) +
+            (grp.length > 1 ? '<button class="nc-sen-x" title="Eşit kıdemden çıkar" onclick="NobetCloud.senSplit(' + st.order.indexOf(n) + ')">&times;</button>' : '') + '</span>';
+        }).join('') + '</div>' +
+        '<span class="nc-arrows"><button ' + (gi === 0 ? 'disabled' : '') + ' title="Yukarı" onclick="NobetCloud.senRow(' + gi + ',-1)"><i class="fas fa-chevron-up"></i></button>' +
+        '<button ' + (gi === g.length - 1 ? 'disabled' : '') + ' title="Aşağı" onclick="NobetCloud.senRow(' + gi + ',1)"><i class="fas fa-chevron-down"></i></button></span></div>';
+    });
+    h += '<div class="nc-sen-gap" data-gap="' + g.length + '"></div></div>';
     return h;
   }
 
@@ -2161,7 +2400,7 @@
     var tableHtml = function (forWord) {
       return '<table' + (forWord ? ' width="100%" border="1" cellspacing="0" cellpadding="3"' : '') + '><colgroup><col style="width:6%"><col style="width:23%"><col style="width:71%"></colgroup>' +
         '<thead><tr><th class="n">No</th><th>Ad Soyad</th><th>İstek Mesajı</th></tr></thead><tbody>' +
-        rows.map(function (r, i) { return '<tr><td class="n">' + (i + 1) + '</td><td class="nm">' + esc(r.full_name) + '</td><td class="m">' + cellHtml(r) + '</td></tr>'; }).join('') +
+        rows.map(function (r, i) { return '<tr><td class="n">' + (i + 1) + '</td><td class="nm"' + (forWord ? ' style="font-size:9pt;font-weight:bold"' : '') + '>' + esc(r.full_name) + '</td><td class="m">' + cellHtml(r) + '</td></tr>'; }).join('') +
         '</tbody></table>';
     };
     var css = 'body{font-family:Arial,Helvetica,sans-serif;margin:0;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
@@ -2170,7 +2409,7 @@
       'thead{display:table-header-group}tr{page-break-inside:avoid}' +
       'th,td{border:0.3mm solid #94a3b8;padding:0.6mm 1.5mm;text-align:left;vertical-align:top;overflow-wrap:anywhere;word-wrap:break-word;line-height:1.25}' +
       'th{background:' + COL.headBg + ';color:' + COL.head + '}th.n,td.n{text-align:center;padding-left:0.5mm;padding-right:0.5mm}td.n{color:' + COL.no + '}' +
-      'td.nm{color:' + COL.name + ';font-weight:bold}.s{font-size:7.5pt;font-style:italic;margin-top:0.4mm}';
+      'td.nm,td.m .l{font-size:9pt}td.nm{color:' + COL.name + ';font-weight:bold}.s{font-size:7.5pt;font-style:italic;margin-top:0.4mm}';
     if (kind === 'print') {
       var w = window.open('', '_blank', 'noopener=no'); if (!w) return;
       w.document.write('<html><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>@page{size:A4 portrait;margin:10mm}' + css + '</style></head><body><h1>' + esc(title) + '</h1>' + tableHtml(false) + '</body></html>');
@@ -2182,7 +2421,7 @@
         '<head><meta charset="utf-8"><title>' + esc(title) + '</title><style>@page WordSection1{size:21cm 29.7cm;margin:1cm}div.WordSection1{page:WordSection1}' +
         'body{font-family:Arial;font-size:8.5pt}h1{font-size:11pt;margin:0 0 4pt;color:' + COL.head + '}table{border-collapse:collapse;width:100%;table-layout:fixed}' +
         'th,td{border:0.5pt solid #94a3b8;padding:1pt 3pt;vertical-align:top;font-size:8.5pt;mso-line-height-rule:exactly;line-height:10pt}' +
-        'th{background:' + COL.headBg + ';color:' + COL.head + '}th.n,td.n{text-align:center}td.n{color:' + COL.no + '}td.nm{color:' + COL.name + ';font-weight:bold}' +
+        'th{background:' + COL.headBg + ';color:' + COL.head + '}th.n,td.n{text-align:center}td.n{color:' + COL.no + '}td.nm{color:' + COL.name + ';font-weight:bold;font-size:9pt}div.l{font-size:9pt}' +
         'tr{page-break-inside:avoid}.s{font-size:7.5pt;font-style:italic;margin-top:1pt}</style></head>' +
         '<body><div class="WordSection1"><h1>' + esc(title) + '</h1>' + tableHtml(true) + '</div></body></html>';
       var blob = new Blob(['﻿', doc], { type: 'application/msword' });
@@ -2194,12 +2433,12 @@
       if (!window.pdfMake) { alertBox('PDF', 'PDF kütüphanesi yüklenemedi; internet bağlantınızı kontrol edin.'); return; }
       var pdfLine = function (ln) {
         return { text: ln.parts.map(function (pt) { return { text: pt.t, color: pt.c, bold: !!pt.b, italics: !!pt.i || !!ln.small }; }),
-                 fontSize: ln.small ? 7 : 8, margin: ln.small ? [0, 1, 0, 0] : [0, 0, 0, 0] };
+                 fontSize: ln.small ? 7 : 8.5, margin: ln.small ? [0, 1, 0, 0] : [0, 0, 0, 0] };
       };
       var hd = function (t, al) { return { text: t, bold: true, fillColor: COL.headBg, color: COL.head, alignment: al || 'left' }; };
       var body = [[hd('No', 'center'), hd('Ad Soyad'), hd('İstek Mesajı')]]
         .concat(rows.map(function (r, i) {
-          return [{ text: String(i + 1), alignment: 'center', color: COL.no }, { text: r.full_name, bold: true, color: COL.name },
+          return [{ text: String(i + 1), alignment: 'center', color: COL.no }, { text: r.full_name, bold: true, color: COL.name, fontSize: 8.5 },
             { stack: linesOf(r).map(pdfLine) }];
         }));
       window.pdfMake.createPdf({
@@ -2351,6 +2590,19 @@
       '.nc-name{font-weight:600;color:#0f172a;display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}.nc-name small{font-weight:400;color:#64748b;font-size:.75rem}',
       '.nc-lock{color:#94a3b8;font-size:.75rem}',
       '.nc-rank{font-weight:800;color:var(--primary,#0f172a);width:22px;text-align:center}',
+      '.btn.nc-gray{background:#e2e8f0;color:#334155}.btn.nc-gray:hover{background:#cbd5e1}',
+      '#ncPanelBody .btn:disabled,#ncGenModal .btn:disabled{opacity:.45;cursor:not-allowed;filter:grayscale(.3)}',
+      '.nc-sen2{display:flex;flex-direction:column}.nc-sen-row{display:flex;align-items:center;gap:8px;border:1px solid #e2e8f0;border-radius:12px;padding:8px 10px;background:#fff}',
+      '.nc-sen-row.drop-target{border-color:#2563eb;background:#eff6ff}.nc-sen-chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex:1;min-width:0}',
+      '.nc-sen-chip{display:inline-flex;align-items:center;gap:7px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:999px;padding:7px 12px;font-weight:600;color:#0f172a;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}',
+      '.nc-sen-chip:hover{border-color:#94a3b8;background:#f1f5f9}.nc-sen-chip.drop-target{border-color:#2563eb;background:#dbeafe}.nc-sen-chip.dragging{opacity:.35}',
+      '.nc-sen-eq{color:#dc2626;font-size:1.9rem;font-weight:900;line-height:1;margin:0 2px}.nc-sen-x{border:none;background:none;color:#94a3b8;cursor:pointer;font-size:1.1rem;line-height:1;padding:0 0 0 2px}.nc-sen-x:hover{color:#dc2626}',
+      '.nc-sen-gap{min-height:12px;border-radius:8px;display:flex;justify-content:center;align-items:center;margin:2px 0}.nc-sen-gap.drop-target{min-height:30px;background:#dbeafe;outline:2px dashed #2563eb}',
+      '.nc-sen-merge{border:none;background:#fee2e2;color:#dc2626;font-weight:900;border-radius:8px;padding:0 12px;font-size:1rem;cursor:pointer;line-height:20px}.nc-sen-merge:hover{background:#fecaca}',
+      '.nc-sen-ghost{position:fixed;z-index:99999;pointer-events:none;transform:translate(-50%,-50%);box-shadow:0 10px 24px rgba(0,0,0,.25);background:#fff;cursor:grabbing}',
+      '.nc-genlist{max-height:50vh;overflow:auto;border:1px solid #e2e8f0;border-radius:10px}.nc-genitem{display:flex;align-items:center;gap:10px;padding:9px 10px;border-bottom:1px solid #f1f5f9;cursor:pointer}',
+      '.nc-genitem:hover{background:#f8fafc}.nc-genitem input{width:18px;height:18px;flex:none}.nc-genitem .nc-name{flex:1}',
+      '@media (max-width:760px){.nc-toolbar .btn{flex:1 1 auto;justify-content:center}.nc-sen-row{padding:6px;gap:6px}.nc-sen-chip{padding:7px 10px;font-size:.88rem}.nc-sen-eq{font-size:1.5rem}}',
       '.nc-badge{font-size:.72rem;font-weight:700;border-radius:10px;padding:2px 8px;white-space:nowrap}.nc-badge.green{background:#dcfce7;color:#166534}.nc-badge.amber{background:#fef3c7;color:#92400e}.nc-badge.gray{background:#e2e8f0;color:#475569}.nc-badge.red{background:#fee2e2;color:#b91c1c}.nc-badge.blue{background:#dbeafe;color:#1e40af}',
       '.nc-empty{padding:14px;text-align:center;color:#64748b;font-size:.85rem;background:#f8fafc;border-radius:8px}',
       '.nc-import,.nc-info,.nc-warn{background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:12px 14px;margin-bottom:12px;font-size:.85rem;color:#1e3a8a}',
@@ -2432,8 +2684,6 @@
     jokerSave: jokerSave, jokerReset: jokerReset, jokerDefault: jokerDefault,
     msgPeriod: function (id) { S.msg.periodId = id; loadMessages(); },
     msgExport: msgExport, importCalendar: importCalendar, deletePeriod: deletePeriod,
-    toggleActiveList: function () { S.showActive = !S.showActive; renderPanel(); },
-    togglePassiveList: function () { S.showPassive = !S.showPassive; renderPanel(); },
     // Test kancası: verilen istek satırlarıyla aktarım önizlemesini hesaplar (hiçbir şeyi kaydetmez)
     _setMsgRows: function (rows) { S.msg.rows = rows; },
     _previewImport: function (rows, opts) { var old = S.msg.rows; S.msg.rows = rows; try { return planCalendarImport(false, opts); } finally { S.msg.rows = old; } },
@@ -2442,7 +2692,15 @@
     senTie: function (i) { var o = seniorityState().order; if (o[i]) seniorityTie(o[i]); },
     impPrio: function (on) { S.impPrio = !!on; if (S._impRender) S._impRender(); },
     impChoice: function (key, val) { S.impChoices = S.impChoices || {}; S.impChoices[key] = val; if (S._impRender) S._impRender(); },
-    toggleCodes: function () { S.showCodeBtns = !S.showCodeBtns; renderPanel(); },
+    toggleCodes: function () { S.showCodeBtns = !S.showCodeBtns; markCodesSeen(); renderPanel(); if (S.showCodeBtns) loadReqCodes(); },
+    toggleAsList: function () { S.showAsList = !S.showAsList; renderPanel(); },
+    openCodeGen: openCodeGen, genGo: genGo,
+    genFilter: function (v) { S.genQ = v; renderGenList(); },
+    genPick: function (id, on) { if (on) S.genSel[id] = true; else delete S.genSel[id]; renderGenList(); },
+    genAll: function (on) { if (on) genVisible().forEach(function (a) { S.genSel[a.id] = true; }); else S.genSel = {}; renderGenList(); },
+    senRow: senRow, senMerge: senMerge,
+    senSplit: function (i) { var o = seniorityState().order; if (o[i]) senSplit(o[i]); },
+    adm: adm,
     toggleReqHistory: function () { S.showReqHistory = !S.showReqHistory; renderPanel(); },
     issueReqCode: issueReqCode, cancelReq: cancelReq,
     rulesAdd: rulesAdd, rulesMove: rulesMove, rulesDel: rulesDel, rulesJoker: rulesJoker,

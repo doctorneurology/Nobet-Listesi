@@ -4,6 +4,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2.45.4";
 import {
   corsHeaders, json, HttpError, serviceClient, staffEmail, normalizeUsername, isValidUsername,
   suggestUsername, generateCode, hashCode, STAFF_PW_PREFIX, notifyPush,
+  getAdminConfig, adminEmailOf, adminPasswordSession, randomSecret,
 } from "../_shared/util.ts";
 
 // Yönetici şifresi de serbest (kullanıcı kararı): Supabase'in 6 karakter alt sınırı için ön ekle saklanır.
@@ -29,19 +30,23 @@ type Admin = ReturnType<typeof serviceClient>;
 
 // Şifresiz yönetim (kullanıcı kararı, 2026-11-27): kullanıcı oturumu olmayan çağrı yönetici kabul edilir.
 // Personel oturumuyla gelen çağrı reddedilir (personel yetki yükseltemez). Dönüş: kullanıcı kimliği veya null.
+// Kilit ("Admin ekranını şifrele") açıkken yalnızca app_admins kaydı olan oturum kabul edilir.
 async function requireAdmin(req: Request, svc: Admin): Promise<string | null> {
+  const locked = (await getAdminConfig(svc)).lock_enabled;
+  const needLogin = () => new HttpError(401, "Yönetici girişi gerekli. Admin Paneli'ni açıp kullanıcı adı ve şifrenizle giriş yapın.");
   const auth = req.headers.get("Authorization") ?? "";
-  if (!auth.startsWith("Bearer ")) return null;
+  if (!auth.startsWith("Bearer ")) { if (locked) throw needLogin(); return null; }
   const userClient = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
     global: { headers: { Authorization: auth } },
     auth: { persistSession: false, autoRefreshToken: false },
   });
   const { data } = await userClient.auth.getUser();
-  if (!data?.user) return null; // anon anahtarı / oturumsuz
+  if (!data?.user) { if (locked) throw needLogin(); return null; } // anon anahtarı / oturumsuz
   const { data: adm } = await svc.from("app_admins").select("user_id").eq("user_id", data.user.id).maybeSingle();
   if (adm) return data.user.id;
   const { data: staff } = await svc.from("assistants").select("id").eq("auth_user_id", data.user.id).maybeSingle();
   if (staff) throw new HttpError(403, "Bu işlem için yönetici yetkisi gerekir.");
+  if (locked) throw needLogin();
   return data.user.id;
 }
 
@@ -86,7 +91,7 @@ async function issueCode(svc: Admin, actor: string | null, assistantId: string, 
 }
 
 const REQUEST_TTL_HOURS = 24; // yanıtlanmayan talep 24 saat sonra geçersiz
-const CLEAR_DEVICE = { push_endpoint: null, push_p256dh: null, push_auth: null };
+const CLEAR_DEVICE = { push_endpoint: null, push_p256dh: null, push_auth: null, code_view: null };
 
 // "Kod İste" talebi için kod üretir ve yalnızca talebi oluşturan cihaza gönderir.
 // Cihaza ulaşılamazsa kod yöneticiye gösterilir (kişiye kendisi iletir).
@@ -104,7 +109,7 @@ async function issueRequestCode(svc: Admin, actor: string | null, requestId: unk
   const purpose = a.auth_user_id && a.account_status === "active" ? "reset" : "activation";
   const c = await issueCode(svc, actor, a.id, purpose, purpose === "reset" ? RESET_TTL_HOURS : ACTIVATION_TTL_HOURS, r.id);
   // Durum kod gönderilmeden önce güncellenir: push-notify yalnızca "code_issued" talebe gönderir
-  const { data: upd } = await svc.from("code_requests").update({ status: "code_issued", code_issued_at: new Date().toISOString(), code_expires_at: c.expires_at, code_delivered: false })
+  const { data: upd } = await svc.from("code_requests").update({ status: "code_issued", code_issued_at: new Date().toISOString(), code_expires_at: c.expires_at, code_delivered: false, code_view: c.code })
     .eq("id", r.id).in("status", ["pending", "code_issued"]).select("id");
   if (!upd?.length) throw new HttpError(409, "Talep bu sırada değişti; listeyi yenileyin.");
   const pr = await notifyPush({ type: "request_code", request_id: r.id, code: c.code, username: a.username });
@@ -112,7 +117,7 @@ async function issueRequestCode(svc: Admin, actor: string | null, requestId: unk
   if (delivered) await svc.from("code_requests").update({ code_delivered: true }).eq("id", r.id);
   await audit(svc, actor, purpose === "reset" ? "issue_reset" : "issue_activation", a.id, { request_id: r.id, delivered });
   const base = { request_id: r.id, short_no: r.short_no, assistant_id: a.id, full_name: a.full_name, username: a.username, expires_at: c.expires_at, delivered };
-  return delivered ? base : { ...base, code: c.code };
+  return { ...base, code: c.code };
 }
 
 async function cancelRequest(svc: Admin, actor: string | null, requestId: unknown) {
@@ -152,6 +157,90 @@ async function sonDakikaNotify(svc: Admin, actor: string | null, recordId: unkno
 async function setBan(svc: Admin, authUserId: string, banned: boolean) {
   const { error } = await svc.auth.admin.updateUserById(authUserId, { ban_duration: banned ? BAN_FOREVER : "none" });
   if (error && !/not found/i.test(error.message)) throw new HttpError(500, "Hesap erişimi güncellenemedi.");
+}
+
+// Açık taleplerin kodları (yalnızca yönetici; süresi dolmamış "Kod Üretildi" talepleri)
+async function listRequestCodes(svc: Admin) {
+  const { data } = await svc.from("code_requests").select("id, code_view, code_expires_at").eq("status", "code_issued")
+    .not("code_view", "is", null).gt("code_expires_at", new Date().toISOString());
+  return { codes: (data ?? []).map((r) => ({ request_id: r.id, code: r.code_view, expires_at: r.code_expires_at })) };
+}
+
+// ---------------- Yönetici ayarları (kullanıcı adı, şifre, ekran kilidi)
+// Oturum açmış yönetici (actor) mevcut şifre sormadan değiştirebilir; şifresiz modda (actor yok) şifre varsa mevcut şifre istenir.
+async function adminUser(svc: Admin) {
+  const c = await getAdminConfig(svc);
+  if (!c.user_id) throw new HttpError(409, "Yönetici hesabı bulunamadı.");
+  const email = await adminEmailOf(svc, c.user_id);
+  if (!email) throw new HttpError(409, "Yönetici hesabı bulunamadı.");
+  return { c, email };
+}
+async function checkCurrent(actor: string | null, c: { has_password: boolean; user_id: string | null }, email: string, current: unknown) {
+  if (!c.has_password || (actor && actor === c.user_id)) return; // yalnızca yönetici hesabının kendi oturumu şifresiz geçer
+  if (!(await adminPasswordSession(email, String(current ?? "")))) throw new HttpError(403, "Mevcut yönetici şifresi hatalı.");
+}
+async function saveConfig(svc: Admin, patch: Record<string, unknown>) {
+  const { error } = await svc.from("admin_config").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", 1);
+  if (error) throw new HttpError(500, "Yönetici ayarı kaydedilemedi.");
+}
+async function setAuthPassword(svc: Admin, userId: string, pw: string) {
+  const { error } = await svc.auth.admin.updateUserById(userId, { password: STAFF_PW_PREFIX + pw });
+  if (error) throw new HttpError(500, "Şifre kaydedilemedi.");
+}
+async function adminSettings(svc: Admin, actor: string | null, action: string, body: Record<string, any>) {
+  const { c, email } = await adminUser(svc);
+  const status = async () => { const n = await getAdminConfig(svc); return { username: n.username, has_password: n.has_password, lock_enabled: n.lock_enabled }; };
+  switch (action) {
+    case "admin_status": return await status();
+    case "admin_set_username": {
+      await checkCurrent(actor, c, email, body.current_password);
+      const u = normalizeUsername(body.username);
+      if (!isValidUsername(u)) throw new HttpError(400, "Kullanıcı adı 3-32 karakter olmalı; harf, rakam, nokta, tire veya alt çizgi kullanılabilir.");
+      const { data: clash } = await svc.from("assistants").select("id").eq("username", u).maybeSingle();
+      if (clash) throw new HttpError(409, "Bu kullanıcı adı bir asistan tarafından kullanılıyor.");
+      await saveConfig(svc, { username: u });
+      await audit(svc, actor, "admin_set_username", null, { username: u });
+      return await status();
+    }
+    case "admin_remove_username": {
+      await checkCurrent(actor, c, email, body.current_password);
+      await setAuthPassword(svc, c.user_id!, randomSecret());
+      await saveConfig(svc, { username: null, has_password: false, lock_enabled: false });
+      await audit(svc, actor, "admin_remove_username", null, {});
+      return await status();
+    }
+    case "admin_set_password": {
+      await checkCurrent(actor, c, email, body.current_password);
+      const pw = String(body.password ?? "");
+      if (!pw || pw.length > 64) throw new HttpError(400, "Şifre boş olamaz (en çok 64 karakter).");
+      await setAuthPassword(svc, c.user_id!, pw);
+      await saveConfig(svc, { has_password: true });
+      await audit(svc, actor, "admin_set_password", null, {});
+      return await status();
+    }
+    case "admin_remove_password": {
+      await checkCurrent(actor, c, email, body.current_password);
+      await setAuthPassword(svc, c.user_id!, randomSecret());
+      await saveConfig(svc, { has_password: false, lock_enabled: false });
+      await audit(svc, actor, "admin_remove_password", null, {});
+      return await status();
+    }
+    case "admin_set_lock": {
+      if (body.enabled === true) {
+        if (!c.username || !c.has_password) throw new HttpError(409, "Önce yönetici kullanıcı adı ve şifresi oluşturun.");
+        // Kilit açılırken şifre doğrulanır; yönetici oturumu döner (kilitlendikten sonra panel açık kalsın)
+        const session = await adminPasswordSession(email, String(body.password ?? ""));
+        if (!session) throw new HttpError(403, "Yönetici şifresi hatalı.");
+        await saveConfig(svc, { lock_enabled: true });
+        await audit(svc, actor, "admin_lock_on", null, {});
+        return { ...(await status()), access_token: session.access_token, refresh_token: session.refresh_token };
+      }
+      await saveConfig(svc, { lock_enabled: false });
+      await audit(svc, actor, "admin_lock_off", null, {});
+      return await status();
+    }
+  }
+  throw new HttpError(400, "Bilinmeyen işlem.");
 }
 
 Deno.serve(async (req) => {
@@ -199,6 +288,10 @@ Deno.serve(async (req) => {
       }
 
       case "issue_request_code": return json(req, await issueRequestCode(svc, actor, body.request_id));
+      case "list_request_codes": return json(req, await listRequestCodes(svc));
+      case "admin_status": case "admin_set_username": case "admin_remove_username": case "admin_set_password":
+      case "admin_remove_password": case "admin_set_lock":
+        return json(req, await adminSettings(svc, actor, action, body));
       case "cancel_code_request": return json(req, await cancelRequest(svc, actor, body.request_id));
       case "son_dakika_notify": return json(req, await sonDakikaNotify(svc, actor, body.record_id));
 
@@ -247,7 +340,7 @@ Deno.serve(async (req) => {
         const username = normalizeUsername(body.username);
         if (!isValidUsername(username)) throw new HttpError(400, "Kullanıcı adı 3-32 karakter olmalı; yalnızca a-z, 0-9, nokta, tire, alt çizgi.");
         const { data: clash } = await svc.from("assistants").select("id").eq("username", username).neq("id", a.id).maybeSingle();
-        if (clash) throw new HttpError(409, "Bu kullanıcı adı kullanılıyor.");
+        if (clash || (await getAdminConfig(svc)).username === username) throw new HttpError(409, "Bu kullanıcı adı kullanılıyor.");
         if (a.auth_user_id) {
           const { error } = await svc.auth.admin.updateUserById(a.auth_user_id, { email: staffEmail(username), email_confirm: true });
           if (error) throw new HttpError(500, "Giriş adı güncellenemedi.");
