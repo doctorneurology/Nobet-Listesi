@@ -50,6 +50,7 @@
     ]);
     if (r[0].error) throw r[0].error;
     st.row = r[0].data || null; st.recs = (st.row && st.row.value && st.row.value.records) || [];
+    st.notice = (st.row && st.row.value && typeof st.row.value.notice === 'string') ? st.row.value.notice : '';
     st.docsRow = r[1].data || null; st.docs = (st.docsRow && st.docsRow.value) || {};
     st.sent = {}; (r[2].data || []).forEach(function (x) { st.sent[x.record_id + '||' + x.sent_key] = true; });
   }
@@ -101,7 +102,7 @@
   async function saveNow() {
     clearTimeout(st.saveT); st.saveT = null; st.lastSave = Date.now();
     var p = (async function () {
-      try { await writeKey(KEY, { records: st.recs, updated_at: new Date().toISOString() }, 'row'); st.lastSave = Date.now(); }
+      try { await writeKey(KEY, { records: st.recs, notice: st.notice || '', updated_at: new Date().toISOString() }, 'row'); st.lastSave = Date.now(); }
       catch (e) { C.dialog({ title: 'Kaydedilemedi', message: C.friendlyError(e), cancelText: null }); }
     })();
     st.savingP = p; await p; if (st.savingP === p) st.savingP = null;
@@ -280,6 +281,8 @@
       '.sd-cand small{font-size:.74rem;color:#475569;text-align:right}.sd-cand.on small{color:#cbd5e1}',
       '.sd-tog{display:flex;align-items:center;gap:6px;font-size:.78rem;color:#334155;margin:0 0 6px;cursor:pointer}',
       '.sd-act{display:flex;flex-direction:column;gap:6px}',
+      '.sd-notice{margin:0 0 12px}.sd-notice label{display:block;font-weight:700;color:#0f172a;margin-bottom:5px}.sd-notice label span{font-weight:400;color:#64748b;font-size:.8rem}',
+      '.sd-notice textarea{width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:10px;padding:9px 11px;font:inherit;resize:vertical;min-height:64px}',
       '.sd-ok{background:#16a34a;color:#fff;min-width:44px}.sd-ok:disabled{opacity:.4;cursor:not-allowed}',
       '.sd-notify{background:#2563eb;color:#fff;font-size:.8rem;white-space:nowrap}.sd-notify.sent{background:#dcfce7;color:#166534;border:1px solid #86efac;opacity:1;cursor:default}',
       '.sd-del{background:#fff;color:#dc2626;border:1px solid #fecaca;min-width:44px}',
@@ -299,11 +302,13 @@
     var names = allNames(), units = knownUnits();
     var h = '<datalist id="sdNames">' + names.map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist>' +
       '<datalist id="sdUnits">' + units.map(function (u) { return '<option value="' + esc(u) + '">'; }).join('') + '</datalist>';
-    var confirmed = st.recs.filter(function (r) { return r.confirmed; }).length;
+    var confirmed = st.recs.filter(function (r) { return r.confirmed; }).length + (String(st.notice || '').trim() ? 1 : 0);
     h += '<div class="sd-top"><button class="btn sd-add" onclick="SonDakika.add()"><i class="fas fa-plus"></i> Ekle</button>' +
       '<div class="sd-exp"><button class="btn btn-ghost nc-ghost" ' + (confirmed ? '' : 'disabled') + ' onclick="SonDakika.exp(\'word\')"><i class="fas fa-file-word" style="color:#2b579a"></i> Word</button>' +
       '<button class="btn btn-ghost nc-ghost" ' + (confirmed ? '' : 'disabled') + ' onclick="SonDakika.exp(\'pdf\')"><i class="fas fa-file-pdf" style="color:#b91c1c"></i> PDF</button>' +
       '<button class="btn btn-ghost nc-ghost" ' + (confirmed ? '' : 'disabled') + ' onclick="SonDakika.exp(\'png\')"><i class="fas fa-file-image" style="color:#059669"></i> PNG</button></div></div>';
+    h += '<div class="sd-notice"><label for="sdNotice"><i class="fas fa-bullhorn" style="color:#0d9488"></i> Duyuru <span>(isteğe bağlı; yazarsanız çıktılarda başlığın altında görünür)</span></label>' +
+      '<textarea id="sdNotice" rows="3" placeholder="Duyurmak istediğiniz bir not varsa buraya yazın…" oninput="SonDakika.setNotice(this.value)">' + esc(st.notice || '') + '</textarea></div>';
     if (!st.recs.length) h += '<div class="sd-empty">Henüz kayıt yok. Sürpriz izni olan asistanı eklemek için <b>Ekle</b>\'ye basın.</div>';
     st.recs.forEach(function (r, i) { h += rowHtml(r, i); });
     if (st.recs.length) h += '<button class="btn sd-add" onclick="SonDakika.add()"><i class="fas fa-plus"></i> Ekle</button>';
@@ -512,7 +517,9 @@
   }
   function exportTitle(rows) {
     var months = []; rows.forEach(function (r) { var m = C.TR_MONTHS[parseInt(r.date.slice(5, 7), 10) - 1] + ' ' + r.date.slice(0, 4); if (months.indexOf(m) < 0) months.push(m); });
-    return { inst: 'SELÇUK ÜNİVERSİTESİ TIP FAKÜLTESİ NÖROLOJİ AD.', title: (months.join(' – ') + ' SON DAKİKA İZNİ GÖREVLENDİRMELERİ').toLocaleUpperCase('tr-TR') };
+    if (!months.length) { var d = new Date(); months.push(C.TR_MONTHS[d.getMonth()] + ' ' + d.getFullYear()); }
+    return { inst: 'SELÇUK ÜNİVERSİTESİ TIP FAKÜLTESİ NÖROLOJİ AD.', title: months.join(' – ') + ' Olağan Dışı Çalışma Yeri Bilgilendirmesi',
+             notice: String(st.notice || '').trim() };
   }
   function docDef(rows) {
     var t = exportTitle(rows);
@@ -524,26 +531,31 @@
       pageSize: 'A4', pageMargins: [40, 34, 40, 34],
       content: [
         { text: t.inst, fontSize: 13, bold: true, alignment: 'center' },
-        { text: t.title, fontSize: 12, bold: true, alignment: 'center', margin: [0, 4, 0, 12], color: '#0f172a' },
-        { table: { headerRows: 1, widths: ['*', '*', '*'], body: body },
+        { text: t.title, fontSize: 12, bold: true, alignment: 'center', margin: [0, 4, 0, 12], color: '#0f172a' }
+      ].concat(t.notice ? [{ table: { widths: ['*'], body: [[{ text: t.notice, margin: [4, 3, 4, 3] }]] },
+          layout: { hLineWidth: function () { return 0.8; }, vLineWidth: function () { return 0.8; }, hLineColor: function () { return '#0d9488'; }, vLineColor: function () { return '#0d9488'; },
+                    fillColor: function () { return '#f0fdfa'; } }, margin: [0, 0, 0, 12] }] : [])
+      .concat(rows.length ? [{ table: { headerRows: 1, widths: ['*', '*', '*'], body: body },
           layout: { hLineWidth: function () { return 0.5; }, vLineWidth: function () { return 0.5; }, hLineColor: function () { return '#94a3b8'; }, vLineColor: function () { return '#94a3b8'; },
-                    paddingTop: function () { return 5; }, paddingBottom: function () { return 5; } } }
-      ],
+                    paddingTop: function () { return 5; }, paddingBottom: function () { return 5; } } }] : []),
       defaultStyle: { fontSize: 11 }
     };
   }
   function exp(kind) {
     var rows = exportRows();
-    if (!rows.length) { C.dialog({ title: 'Çıktı', message: 'Onaylanmış kayıt yok.', cancelText: null }); return; }
-    var fname = 'son_dakika_izni';
+    if (!rows.length && !String(st.notice || '').trim()) { C.dialog({ title: 'Çıktı', message: 'Onaylanmış kayıt veya duyuru yok.', cancelText: null }); return; }
+    var fname = 'olagan_disi_calisma_yeri_bilgilendirmesi';
     if (kind === 'word') {
       var t = exportTitle(rows);
-      var html = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>Son Dakika İzni</title>' +
+      var html = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>Olağan Dışı Çalışma Yeri Bilgilendirmesi</title>' +
         '<style>@page WordSection1{size:21cm 29.7cm;margin:1.5cm}div.WordSection1{page:WordSection1}body{font-family:Arial;font-size:11pt}h1{font-size:13pt;text-align:center;margin:0}h2{font-size:12pt;text-align:center;margin:4pt 0 12pt}' +
-        'table{border-collapse:collapse;width:100%}th,td{border:0.5pt solid #94a3b8;padding:5pt;text-align:center}th{background:#dbeafe;color:#1e3a8a}td.p{color:#b45309;font-weight:bold}td.s{color:#15803d;font-weight:bold}</style></head><body><div class="WordSection1">' +
-        '<h1>' + esc(t.inst) + '</h1><h2>' + esc(t.title) + '</h2><table><thead><tr><th>Tarih</th><th>Görev Yeri</th><th>Görevlendirilen Asistan</th></tr></thead><tbody>' +
+        'table{border-collapse:collapse;width:100%}th,td{border:0.5pt solid #94a3b8;padding:5pt;text-align:center}th{background:#dbeafe;color:#1e3a8a}td.p{color:#b45309;font-weight:bold}td.s{color:#15803d;font-weight:bold}' +
+        'p.duyuru{border:0.8pt solid #0d9488;background:#f0fdfa;padding:5pt 7pt;margin:0 0 12pt;text-align:left}</style></head><body><div class="WordSection1">' +
+        '<h1>' + esc(t.inst) + '</h1><h2>' + esc(t.title) + '</h2>' +
+        (t.notice ? '<p class="duyuru">' + esc(t.notice).replace(/\n/g, '<br>') + '</p>' : '') +
+        (rows.length ? '<table><thead><tr><th>Tarih</th><th>Görev Yeri</th><th>Görevlendirilen Asistan</th></tr></thead><tbody>' +
         rows.map(function (r) { return '<tr><td>' + esc(dayText(r.date)) + '</td><td class="p">' + esc(r.place || '') + '</td><td class="s">' + esc(r.sub) + '</td></tr>'; }).join('') +
-        '</tbody></table></div></body></html>';
+        '</tbody></table>' : '') + '</div></body></html>';
       var blob = new Blob(['﻿', html], { type: 'application/msword' });
       var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname + '.doc';
       document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 200);
@@ -569,6 +581,13 @@
       r.absent = canonName(v); r.place = r.absent ? (staticPlace(r.absent) || r.place || '') : ''; r.sub = '';
       if (r.absent && !r.place) toast('Görev yeri bulunamadı; lütfen görev yerini yazın.', '');
       render(); saveSoon();
+    },
+    setNotice: function (v) {
+      st.notice = String(v || '');
+      saveSoon();
+      // çıktı düğmeleri: kayıt veya duyuru varsa etkin
+      var on = st.recs.some(function (r) { return r.confirmed; }) || !!st.notice.trim();
+      document.querySelectorAll('#sdBody .sd-exp .btn').forEach(function (b) { b.disabled = !on; });
     },
     setPlace: function (i, v) { var r = rec(i); if (!r) return; r.place = String(v || '').trim(); render(); saveSoon(); },
     openDay: function (i) {

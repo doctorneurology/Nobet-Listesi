@@ -1718,7 +1718,7 @@
 
   // ---- Kıdem sırası (Takvimden Aktar'da "Kıdemli isteği önceliklidir" için)
   // Supabase app_settings 'seniority' = { order: [ad...], ties: [ad...] } — ties: "üstündekiyle eşit kıdem" işaretli kişiler.
-  // Liste, 2. Asistanlar'da en az bir nöbet yeri işaretli kişilerden oluşur; sırada olmayan yeni kişiler en sona eklenir.
+  // Liste tüm aktif asistanlardan oluşur; sırada olmayan yeni kişiler en sona (en çömez) eklenir.
   /* global docs, activePlaces */
   function dutyPeople() {
     var appDocs = (typeof docs !== 'undefined' && Array.isArray(docs)) ? docs : [];
@@ -1728,7 +1728,12 @@
   }
   function seniorityState() {
     var st = (S.defs && S.defs.seniority) || {};
-    var people = dutyPeople(), byLc = {};
+    // Kıdem tüm aktif asistanları kapsar (Admin Paneli listesi); nöbet yerleri varsa ipucu olarak eklenir
+    var duty = {}; dutyPeople().forEach(function (p) { duty[lc(p.name)] = p.places; });
+    var people = ((S.defs && S.defs.assistants) || []).filter(function (a) { return a.is_active; }).sort(byOrder)
+      .map(function (a) { return { name: a.full_name, places: duty[lc(a.full_name)] || [] }; });
+    if (!people.length) people = dutyPeople();
+    var byLc = {};
     people.forEach(function (p) { byLc[lc(p.name)] = p; });
     var order = [];
     (Array.isArray(st.order) ? st.order : []).forEach(function (n) { var p = byLc[lc(n)]; if (p && order.indexOf(p.name) < 0) order.push(p.name); });
@@ -1821,13 +1826,13 @@
   }
   function renderSeniority() {
     var st = seniorityState();
-    if (!st.order.length) return '<div class="nc-empty">2. Asistanlar sayfasında nöbet yeri işaretli kişi yok. Kıdem sırası, bu sayfada nöbet tutacak kişilerden oluşturulur.</div>';
+    if (!st.order.length) return '<div class="nc-empty">Aktif asistan yok.</div>';
     var g = senGroups();
     var h = '<p class="nc-hint"><i class="fas fa-info-circle"></i> En kıdemli en üstte; yeni eklenen asistan en çömez olarak en alta eklenir. İsmi fareyle tutup sürükleyin ya da parmağınızla basılı tutup taşıyın: ' +
       'başka bir ismin üstüne bırakırsanız <b>eşit kıdem</b> olur, satırlar arasındaki boşluğa bırakırsanız <b>yeni kıdem sırası</b> açılır. Satırı oklarla taşıyabilir, satırlar arasındaki <b style="color:#dc2626">=</b> ile iki sırayı eşitleyebilir, isimdeki × ile eşitlikten çıkarabilirsiniz. ' +
       'Takvimden Aktar\'da aynı güne aynı nöbet yerini isteyenlerden kıdemlisinin isteği aktarılır; eşit kıdemlilerde seçim size sorulur.</p>';
     if (st.added.length && st.saved) h += '<p class="nc-warn"><i class="fas fa-user-plus"></i> En çömez olarak eklendi: ' + st.added.map(esc).join(', ') + '.</p>';
-    if (!st.saved) h += '<p class="nc-warn"><i class="fas fa-exclamation-triangle"></i> Kıdem sırası henüz düzenlenmedi; şimdilik 2. Asistanlar sırası gösteriliyor. Bir değişiklik yaptığınızda kaydedilir.</p>';
+    if (!st.saved) h += '<p class="nc-warn"><i class="fas fa-exclamation-triangle"></i> Kıdem sırası henüz düzenlenmedi; şimdilik asistan listesi sırası gösteriliyor. Bir değişiklik yaptığınızda kaydedilir.</p>';
     h += '<div class="nc-sen2"><div class="nc-sen-gap" data-gap="0"></div>';
     g.forEach(function (grp, gi) {
       if (gi > 0) h += '<div class="nc-sen-gap" data-gap="' + gi + '"><button class="nc-sen-merge" title="Üstteki sırayla eşit kıdem yap" onclick="NobetCloud.senMerge(' + gi + ')">=</button></div>';
@@ -2238,7 +2243,7 @@
       }).join('');
       var h = '<p class="nc-hint">Uygulamadaki nöbet dönemi: <b>' + esc(C.fmtDate(appStart) || '?') + ' – ' + esc(C.fmtDate(appEnd) || '?') + '</b>. İstek dönemi: <b>' + esc(p.title) + '</b>. Yalnızca bu dönemin listesinde (2. Asistanlar) bulunan kişilere aktarılır.</p>';
       h += '<label class="nc-check" style="margin:4px 0 6px"><input type="checkbox" ' + (S.impPrio ? 'checked' : '') + ' onchange="NobetCloud.impPrio(this.checked)"> <b>Kıdemli isteği önceliklidir</b> <span class="nc-muted">(yalnızca istenen günler; sıra: Admin Paneli → Asistanlar → Kıdem Düzenle)</span></label>';
-      if (S.impPrio && !seniorityState().saved) h += '<p class="nc-warn"><i class="fas fa-exclamation-triangle"></i> Kıdem sırası henüz düzenlenmedi; 2. Asistanlar sırası kıdem sırası olarak kullanılıyor.</p>';
+      if (S.impPrio && !seniorityState().saved) h += '<p class="nc-warn"><i class="fas fa-exclamation-triangle"></i> Kıdem sırası henüz düzenlenmedi; asistan listesi sırası kıdem sırası olarak kullanılıyor.</p>';
       if (rep.ties.length) {
         h += '<div class="nc-imp-sec" style="border-color:#f59e0b"><h4><i class="fas fa-balance-scale" style="color:#d97706"></i> Eşit kıdem — seçiminiz gerekli (' + rep.ties.length + ')</h4>' +
           rep.ties.map(function (t) {
@@ -2316,8 +2321,16 @@
   // Yazdır / Word / PDF: yalnızca başlık ("Dönem – Asistan İstekleri") ve Ad Soyad + İstek Mesajı tablosu
   function msgExport(kind) {
     var p = S.msg.periods.find(function (x) { return x.id === S.msg.periodId; }); if (!p) return;
-    var rows = visibleMessageRows();
+    var rows = visibleMessageRows().slice();
     if (!rows.length) { alertBox('Liste boş', 'Dışa aktarılacak kayıt yok.'); return; }
+    var sen = seniorityState(), senIdx = {};
+    sen.order.forEach(function (n, i) { senIdx[lc(n)] = i; });
+    rows.sort(function (a, b) {
+      var ia = senIdx[lc(a.full_name)], ib = senIdx[lc(b.full_name)];
+      if (ia == null && ib == null) return String(a.full_name).localeCompare(String(b.full_name), 'tr');
+      if (ia == null) return 1; if (ib == null) return -1;
+      return ia - ib;
+    });
     var title = p.title + ' – Asistan İstekleri';
     // Renkler (gruplara göre)
     var COL = { name: '#1e3a8a', no: '#64748b', head: '#1e3a8a', headBg: '#dbeafe', label: '#334155', body: '#111827', none: '#94a3b8', sep: '#94a3b8',
@@ -2593,16 +2606,16 @@
       '.btn.nc-gray{background:#e2e8f0;color:#334155}.btn.nc-gray:hover{background:#cbd5e1}',
       '#ncPanelBody .btn:disabled,#ncGenModal .btn:disabled{opacity:.45;cursor:not-allowed;filter:grayscale(.3)}',
       '.nc-sen2{display:flex;flex-direction:column}.nc-sen-row{display:flex;align-items:center;gap:8px;border:1px solid #e2e8f0;border-radius:12px;padding:8px 10px;background:#fff}',
-      '.nc-sen-row.drop-target{border-color:#2563eb;background:#eff6ff}.nc-sen-chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex:1;min-width:0}',
+      '.nc-sen-row.drop-target{border-color:#2563eb;background:#eff6ff}.nc-sen-chips{display:flex;flex-direction:column;align-items:flex-start;gap:2px;flex:1;min-width:0}',
       '.nc-sen-chip{display:inline-flex;align-items:center;gap:7px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:999px;padding:7px 12px;font-weight:600;color:#0f172a;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}',
       '.nc-sen-chip:hover{border-color:#94a3b8;background:#f1f5f9}.nc-sen-chip.drop-target{border-color:#2563eb;background:#dbeafe}.nc-sen-chip.dragging{opacity:.35}',
-      '.nc-sen-eq{color:#dc2626;font-size:1.9rem;font-weight:900;line-height:1;margin:0 2px}.nc-sen-x{border:none;background:none;color:#94a3b8;cursor:pointer;font-size:1.1rem;line-height:1;padding:0 0 0 2px}.nc-sen-x:hover{color:#dc2626}',
+      '.nc-sen-eq{color:#dc2626;font-size:1.7rem;font-weight:900;line-height:.8;margin:0 0 0 18px}.nc-sen-x{border:none;background:none;color:#94a3b8;cursor:pointer;font-size:1.1rem;line-height:1;padding:0 0 0 2px}.nc-sen-x:hover{color:#dc2626}',
       '.nc-sen-gap{min-height:12px;border-radius:8px;display:flex;justify-content:center;align-items:center;margin:2px 0}.nc-sen-gap.drop-target{min-height:30px;background:#dbeafe;outline:2px dashed #2563eb}',
       '.nc-sen-merge{border:none;background:#fee2e2;color:#dc2626;font-weight:900;border-radius:8px;padding:0 12px;font-size:1rem;cursor:pointer;line-height:20px}.nc-sen-merge:hover{background:#fecaca}',
       '.nc-sen-ghost{position:fixed;z-index:99999;pointer-events:none;transform:translate(-50%,-50%);box-shadow:0 10px 24px rgba(0,0,0,.25);background:#fff;cursor:grabbing}',
       '.nc-genlist{max-height:50vh;overflow:auto;border:1px solid #e2e8f0;border-radius:10px}.nc-genitem{display:flex;align-items:center;gap:10px;padding:9px 10px;border-bottom:1px solid #f1f5f9;cursor:pointer}',
       '.nc-genitem:hover{background:#f8fafc}.nc-genitem input{width:18px;height:18px;flex:none}.nc-genitem .nc-name{flex:1}',
-      '@media (max-width:760px){.nc-toolbar .btn{flex:1 1 auto;justify-content:center}.nc-sen-row{padding:6px;gap:6px}.nc-sen-chip{padding:7px 10px;font-size:.88rem}.nc-sen-eq{font-size:1.5rem}}',
+      '@media (max-width:760px){.nc-toolbar .btn{flex:1 1 auto;justify-content:center}.nc-sen-row{padding:6px;gap:6px}.nc-sen-chip{padding:7px 10px;font-size:.88rem}.nc-sen-eq{font-size:1.5rem;margin-left:14px}}',
       '.nc-badge{font-size:.72rem;font-weight:700;border-radius:10px;padding:2px 8px;white-space:nowrap}.nc-badge.green{background:#dcfce7;color:#166534}.nc-badge.amber{background:#fef3c7;color:#92400e}.nc-badge.gray{background:#e2e8f0;color:#475569}.nc-badge.red{background:#fee2e2;color:#b91c1c}.nc-badge.blue{background:#dbeafe;color:#1e40af}',
       '.nc-empty{padding:14px;text-align:center;color:#64748b;font-size:.85rem;background:#f8fafc;border-radius:8px}',
       '.nc-import,.nc-info,.nc-warn{background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:12px 14px;margin-bottom:12px;font-size:.85rem;color:#1e3a8a}',
