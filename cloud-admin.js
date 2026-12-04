@@ -2425,6 +2425,14 @@
     var cloudDuty = {};
     var cp = (S.defs && S.defs.duty_targets && S.defs.duty_targets.people) || {};
     Object.keys(cp).forEach(function (n) { cloudDuty[lc(n)] = cp[n]; });
+    // Nöbeti olmayan (tutacağı nöbet sayısı 0) asistanlar çıktıya alınmaz; hiç nöbet bilgisi yoksa liste olduğu gibi kalır
+    var dutyTotal = function (r) {
+      var t = cloudDuty[lc(r.full_name)];
+      if (!t) { var d = appDocs.find(function (x) { return x && lc(x.name) === lc(r.full_name); }); if (d) t = dutySnapshotOf([d])[d.name]; }
+      return t ? Object.keys(t).reduce(function (sum, k) { return sum + (+(t[k] || [])[0] || 0) + (+(t[k] || [])[1] || 0); }, 0) : 0;
+    };
+    var withDuty = rows.filter(function (r) { return dutyTotal(r) > 0; });
+    if (withDuty.length) rows = withDuty;
     var sep = function () { return { t: ' · ', c: COL.sep }; };
     var countText = function (wd, we) { return [wd ? wd + ' hafta içi' : '', we ? we + ' hafta sonu' : ''].filter(Boolean).join(', '); };
     // Bir kişinin hücresi: satırlar ve her satırda renkli parçalar
@@ -2489,7 +2497,10 @@
       'td.nm,td.m .l{font-size:9pt}td.nm{color:' + COL.name + ';font-weight:bold}.s{font-size:7.5pt;font-style:italic;margin-top:0.4mm}';
     if (kind === 'print') {
       var w = window.open('', '_blank', 'noopener=no'); if (!w) return;
-      w.document.write('<html><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>@page{size:A4 portrait;margin:10mm}' + css + '</style></head><body><h1>' + esc(title) + '</h1>' + tableHtml(false) + '</body></html>');
+      w.document.write('<html><head><meta charset="utf-8"><meta name="viewport" content="width=820">' +
+        '<title>' + esc(title) + '</title><style>@page{size:A4 portrait;margin:10mm}' + css +
+        // Dokunmatik cihazlarda (telefon/tablet) ekranın üstündeki tarayıcı çubuğu başlığı örtmesin; yazdırmaya etkisi yok
+        '@media screen and (hover:none){body{padding:150px 12px 40px}}@media screen and (hover:hover){body{padding:12px}}</style></head><body><h1>' + esc(title) + '</h1>' + tableHtml(false) + '</body></html>');
       w.document.close(); w.focus(); w.print();
       return;
     }
