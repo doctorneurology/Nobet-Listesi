@@ -1508,6 +1508,43 @@
     });
   }
 
+  // ---- Yazdırma: bilgisayarda ayrı pencere; telefon/tablette (iPhone ana ekran uygulamasında geri/kapat düğmesi
+  // olmadığından) uygulamanın içinde "Yazdır / PDF" ve "Kapat" düğmeli önizleme. Yazdırırken yalnızca önizleme basılır.
+  function scopeCss(css, scope) {
+    return css.replace(/@page\{[^}]*\}/g, '').split('}').map(function (rule) {
+      var i = rule.indexOf('{'); if (i < 0) return '';
+      var sel = rule.slice(0, i).trim().split(',').map(function (x) { x = x.trim(); return /^(html|body)$/.test(x) ? scope : scope + ' ' + x; }).join(',');
+      return sel + '{' + rule.slice(i + 1) + '}';
+    }).join('');
+  }
+  function printDoc(title, css, bodyHtml) {
+    var touch = !!(window.matchMedia && window.matchMedia('(hover:none) and (pointer:coarse)').matches);
+    if (!touch) {
+      var w = window.open('', '_blank', 'noopener=no'); if (!w) return;
+      w.document.write('<html><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>@page{size:A4 portrait;margin:10mm}' +
+        css.replace(/@page\{[^}]*\}/g, '') + '@media screen{body{padding:12px}}</style></head><body>' + bodyHtml + '</body></html>');
+      w.document.close(); w.focus(); w.print();
+      return;
+    }
+    var old = document.getElementById('ncPrintView'); if (old) old.remove();
+    var st = document.getElementById('ncPrintStyle');
+    if (!st) { st = document.createElement('style'); st.id = 'ncPrintStyle'; document.head.appendChild(st); }
+    st.textContent = '#ncPrintView{position:fixed;top:0;left:0;right:0;bottom:0;z-index:100000;background:#fff;overflow:auto;-webkit-overflow-scrolling:touch;color:#000}' +
+      '#ncPrintView .pv-bar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;align-items:center;background:#f8fafc;border-bottom:1px solid #e2e8f0;padding:calc(env(safe-area-inset-top,0px) + 0.5cm) 10px 10px}' +
+      '#ncPrintView .pv-bar b{margin-right:auto;font-size:.95rem;color:#0f172a}#ncPrintView .pv-bar .btn{width:auto}' +
+      '#ncPrintView .pv-doc{padding:12px 8px 40px;-webkit-text-size-adjust:none;text-size-adjust:none}' +
+      scopeCss(css, '#ncPrintView .pv-doc') +
+      '@media print{@page{size:A4 portrait;margin:10mm}html,body{margin:0!important;padding:0!important;background:#fff!important;height:auto!important;overflow:visible!important}' +
+      'body>*:not(#ncPrintView){display:none!important}#ncPrintView{position:static;overflow:visible}#ncPrintView .pv-bar{display:none!important}#ncPrintView .pv-doc{padding:0}}';
+    var v = document.createElement('div'); v.id = 'ncPrintView';
+    v.innerHTML = '<div class="pv-bar"><b>' + esc(title) + '</b><button type="button" class="btn btn-primary" id="ncPvPrint"><i class="fas fa-print"></i> Yazdır / PDF</button>' +
+      '<button type="button" class="btn btn-dark" id="ncPvClose"><i class="fas fa-times"></i> Kapat</button></div><div class="pv-doc">' + bodyHtml + '</div>';
+    document.body.appendChild(v);
+    $('ncPvPrint').onclick = function () { window.print(); };
+    $('ncPvClose').onclick = function () { v.remove(); };
+    try { window.print(); } catch (e) { /* önizlemedeki düğmeyle yazdırılabilir */ }
+  }
+
   function showCodes(rows, title) {
     var ok = rows.filter(function (r) { return r.code; });
     var bad = rows.filter(function (r) { return !r.code; });
@@ -1523,8 +1560,6 @@
       '<div class="nc-row-end"><button class="btn btn-ghost nc-ghost" id="ncCodesCopy"><i class="fas fa-copy"></i> Kopyala</button><button class="btn btn-ghost nc-ghost" id="ncCodesPrint"><i class="fas fa-print"></i> Yazdır</button><button class="btn btn-primary" onclick="NobetCloud.close(\'ncCodesModal\')">Kapat</button></div></div>');
     $('ncCodesCopy').onclick = function () { navigator.clipboard.writeText('Giriş adresi: ' + url + '\n' + text).then(function () { toast('Kopyalandı', 'ok'); }); };
     $('ncCodesPrint').onclick = function () {
-      var w = window.open('', '_blank', 'noopener=no');
-      if (!w) return;
       // Sade liste: kişi başına tek satır, A4'e ~40 kişi (satır yüksekliği ~6 mm)
       var css = '@page{size:A4 portrait;margin:10mm}' +
         'body{font-family:Arial,Helvetica,sans-serif;margin:0;color:#000}' +
@@ -1536,13 +1571,12 @@
         'th{background:#eee;font-size:8.5pt}td.n{text-align:right;color:#666}' +
         'td.c{font-family:Consolas,monospace;font-size:11pt;font-weight:bold;letter-spacing:1px}' +
         'td.u{font-family:Consolas,monospace}';
-      w.document.write('<html><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>' + css + '</style></head><body>' +
+      printDoc(title, css,
         '<h1>' + esc(title) + '</h1><p>Giriş adresi: ' + esc(url) + ' → "Kod ile şifre belirleyin" · Her kod tek kullanımlıktır.</p>' +
         '<table><colgroup><col style="width:7%"><col style="width:40%"><col style="width:20%"><col style="width:11%"><col style="width:22%"></colgroup><thead><tr><th>#</th><th>Ad Soyad</th><th>Kullanıcı adı</th><th>Kod</th><th>Son geçerlilik</th></tr></thead><tbody>' +
         ok.map(function (r, i) {
           return '<tr><td class="n">' + (i + 1) + '</td><td>' + esc(r.full_name) + '</td><td class="u">' + esc(r.username) + '</td><td class="c">' + esc(r.code) + '</td><td>' + esc(C.fmtDateTime(r.expires_at)) + '</td></tr>';
-        }).join('') + '</tbody></table></body></html>');
-      w.document.close(); w.focus(); w.print();
+        }).join('') + '</tbody></table>');
     };
     show('ncCodesModal');
   }
@@ -2486,15 +2520,7 @@
       'th,td{border:0.3mm solid #94a3b8;padding:0.6mm 1.5mm;text-align:left;vertical-align:top;overflow-wrap:anywhere;word-wrap:break-word;line-height:1.25}' +
       'th{background:' + COL.headBg + ';color:' + COL.head + '}th.n,td.n{text-align:center;padding-left:0.5mm;padding-right:0.5mm}td.n{color:' + COL.no + '}' +
       'td.nm,td.m .l,td.m .s{font-size:9pt}td.nm{color:' + COL.name + ';font-weight:bold}.s{font-style:italic;margin-top:0.4mm}';
-    if (kind === 'print') {
-      var w = window.open('', '_blank', 'noopener=no'); if (!w) return;
-      w.document.write('<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
-        '<title>' + esc(title) + '</title><style>@page{size:A4 portrait;margin:10mm}' + css +
-        // Dokunmatik cihazlarda (telefon/tablet) ekranın üstündeki tarayıcı çubuğu başlığı örtmesin; yazdırmaya etkisi yok
-        '@media screen and (hover:none){body{padding:40px 8px 30px}}@media screen and (hover:hover){body{padding:12px}}</style></head><body><h1>' + esc(title) + '</h1>' + tableHtml(false) + '</body></html>');
-      w.document.close(); w.focus(); w.print();
-      return;
-    }
+    if (kind === 'print') { printDoc(title, css, '<h1>' + esc(title) + '</h1>' + tableHtml(false)); return; }
     if (kind === 'word') {
       var doc = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">' +
         '<head><meta charset="utf-8"><title>' + esc(title) + '</title><style>@page WordSection1{size:21cm 29.7cm;margin:1cm}div.WordSection1{page:WordSection1}' +
