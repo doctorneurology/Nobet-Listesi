@@ -1250,7 +1250,7 @@
     'aynı ay ve liste için yeniden yüklerseniz onay sorulup yenisiyle değiştirilir.';
   function renderArchiveTab() {
     // Sağ üstte: italik "i" (üzerine gelince / telefonda dokununca açıklama) ve "Karşıya Yükle"
-    var h = '<div class="nc-arch-top"><span class="nc-arch-info"><button type="button" class="nc-arch-i" aria-label="Bilgi" onclick="NobetCloud.archInfo(event)">i</button>' +
+    var h = '<div class="nc-arch-top"><span class="nc-arch-info" onmouseenter="NobetCloud.archTipPlace()"><button type="button" class="nc-arch-i" aria-label="Bilgi" onclick="NobetCloud.archInfo(event)">i</button>' +
       '<span class="nc-arch-tip" id="ncArchTip" role="tooltip"><button type="button" class="nc-arch-tipx" aria-label="Kapat" onclick="NobetCloud.archInfo(event,false)">&times;</button>' + esc(ARCH_INFO) + '</span></span>' +
       '<button class="btn btn-primary" onclick="NobetCloud.archUploadOpen()"><i class="fas fa-cloud-upload-alt"></i> Karşıya Yükle</button></div>';
     if (!S.archList) { loadArchiveList(); return h + '<div class="nc-empty"><i class="fas fa-spinner fa-spin"></i> Yükleniyor…</div>'; }
@@ -1299,12 +1299,20 @@
     show('ncArUpModal');
   }
   // "i" açıklaması: bilgisayarda fare üzerindeyken (CSS), telefonda dokununca açılır; boş alana veya ×'e dokununca kapanır
+  // Açıklama kutusu panelin kenarında kesilmesin: ekrana göre konumlanır
+  function archTipPlace() {
+    var tip = $('ncArchTip'), btn = document.querySelector('.nc-arch-i'); if (!tip || !btn) return;
+    var r = btn.getBoundingClientRect(), w = Math.min(360, window.innerWidth * 0.82);
+    tip.style.width = w + 'px';
+    tip.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w)) + 'px';
+    tip.style.top = (r.bottom + 8) + 'px';
+  }
   function archInfo(ev, open) {
     if (ev) ev.stopPropagation();
     var tip = $('ncArchTip'); if (!tip) return;
     if (open === false) { tip.classList.remove('open'); return; }
     if (!isTouchDevice()) return;
-    tip.classList.toggle('open');
+    archTipPlace(); tip.classList.toggle('open');
   }
   document.addEventListener('click', function (e) {
     var tip = document.getElementById('ncArchTip');
@@ -3017,7 +3025,7 @@
       '.nc-arch-top{display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-bottom:10px}.nc-arch-info{position:relative;display:inline-flex}',
       '.nc-arch-i{width:32px;height:32px;border-radius:50%;border:1px solid #cbd5e1;background:#fff;color:#2563eb;font:italic 700 1.15rem Georgia,"Times New Roman",serif;cursor:pointer;line-height:1}',
       '.nc-arch-i:hover{background:#eff6ff;border-color:#93c5fd}',
-      '.nc-arch-tip{display:none;position:absolute;right:0;top:40px;width:min(360px,82vw);background:#0f172a;color:#f8fafc;border-radius:10px;padding:12px 32px 12px 14px;font-size:.84rem;line-height:1.5;z-index:60;box-shadow:0 10px 25px rgba(0,0,0,.25);text-align:left}',
+      '.nc-arch-tip{display:none;position:fixed;width:min(360px,82vw);background:#0f172a;color:#f8fafc;border-radius:10px;padding:12px 32px 12px 14px;font-size:.84rem;line-height:1.5;z-index:60;box-shadow:0 10px 25px rgba(0,0,0,.25);text-align:left}',
       '.nc-arch-tip.open{display:block}@media (hover:hover){.nc-arch-info:hover .nc-arch-tip{display:block}.nc-arch-tipx{display:none}}',
       '.nc-arch-tipx{position:absolute;top:4px;right:8px;border:none;background:none;color:#cbd5e1;font-size:1.3rem;cursor:pointer;line-height:1}',
       '.nc-genlist{max-height:50vh;overflow:auto;border:1px solid #e2e8f0;border-radius:10px}.nc-genitem{display:flex;align-items:center;gap:10px;padding:9px 10px;border-bottom:1px solid #f1f5f9;cursor:pointer}',
@@ -3121,7 +3129,7 @@
     senRow: senRow, senMerge: senMerge,
     senSplit: function (i) { var o = seniorityState().order; if (o[i]) senSplit(o[i]); },
     adm: adm,
-    archOpen: archOpen, archDelete: archDelete, archUpload: archUpload, archUploadOpen: archUploadOpen, archInfo: archInfo,
+    archOpen: archOpen, archDelete: archDelete, archUpload: archUpload, archUploadOpen: archUploadOpen, archInfo: archInfo, archTipPlace: archTipPlace,
     archYear: function (y) { S.archYear = y; renderPanel(); },
     archSel: function (id, on) { S.archSel = S.archSel || {}; if (on) S.archSel[id] = true; else delete S.archSel[id]; renderPanel(); },
     archSelAll: function (on) {
