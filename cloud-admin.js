@@ -1517,6 +1517,51 @@
       return sel + '{' + rule.slice(i + 1) + '}';
     }).join('');
   }
+  // PDF → tek JPG resim (tüm sayfalar alt alta; sayfa sonundaki boşluk kırpılır). WhatsApp vb. resim olarak gösterir.
+  function ensurePdfJs() {
+    return new Promise(function (resolve, reject) {
+      if (window.pdfjsLib) return resolve(window.pdfjsLib);
+      var sc = document.createElement('script');
+      sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+      sc.onload = function () { window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; resolve(window.pdfjsLib); };
+      sc.onerror = function () { reject(new Error('pdf.js yüklenemedi')); };
+      document.head.appendChild(sc);
+    });
+  }
+  function cropBottom(c) {
+    var w = c.width, h = c.height, d = c.getContext('2d').getImageData(0, 0, w, h).data, last = -1;
+    for (var y = h - 1; y >= 0 && last < 0; y--) {
+      for (var x = 0; x < w; x += 2) { var i = (y * w + x) * 4; if (d[i] < 240 || d[i + 1] < 240 || d[i + 2] < 240) { last = y; break; } }
+    }
+    var nh = Math.min(h, Math.max(1, last + 50));
+    if (nh >= h - 2) return c;
+    var o = document.createElement('canvas'); o.width = w; o.height = nh; o.getContext('2d').drawImage(c, 0, 0); return o;
+  }
+  function pdfToJpegFile(pdfDoc, name) {
+    return new Promise(function (resolve, reject) {
+      pdfDoc.getBuffer(function (buf) {
+        ensurePdfJs().then(function (lib) { return lib.getDocument({ data: new Uint8Array(buf) }).promise; }).then(async function (pdf) {
+          var parts = [];
+          for (var n = 1; n <= pdf.numPages; n++) {
+            var page = await pdf.getPage(n), vp = page.getViewport({ scale: 2 });
+            var c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+            var ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+            await page.render({ canvasContext: ctx, viewport: vp }).promise;
+            parts.push(cropBottom(c));
+          }
+          var W = Math.max.apply(null, parts.map(function (x) { return x.width; })), H = parts.reduce(function (a, x) { return a + x.height; }, 0);
+          var out = document.createElement('canvas'); out.width = W; out.height = H;
+          var octx = out.getContext('2d'); octx.fillStyle = '#fff'; octx.fillRect(0, 0, W, H);
+          var y = 0; parts.forEach(function (x) { octx.drawImage(x, 0, y); y += x.height; });
+          out.toBlob(function (b) { b ? resolve(new File([b], name + '.jpg', { type: 'image/jpeg' })) : reject(new Error('Resim oluşturulamadı')); }, 'image/jpeg', 0.92);
+        }).catch(reject);
+      });
+    });
+  }
+  function downloadFile(file) {
+    var a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
+    document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
   function printDoc(title, css, bodyHtml, opts) {
     var touch = !!(window.matchMedia && window.matchMedia('(hover:none) and (pointer:coarse)').matches);
     if (!touch) {
@@ -1526,7 +1571,7 @@
       w.document.close(); w.focus(); w.print();
       return;
     }
-    // Telefon/tablet: liste ekrana sığacak kadar küçültülür; "Paylaş" (PDF) ve "Kapat" yan yana, listenin altında
+    // Telefon/tablet: liste ekrana sığacak kadar küçültülür; "Paylaş" (JPG resim) ve "Kapat" yan yana, listenin altında
     opts = opts || {};
     var old = document.getElementById('ncPrintView'); if (old) old.remove();
     var st = document.getElementById('ncPrintStyle');
@@ -1541,7 +1586,7 @@
       'body>*:not(#ncPrintView){display:none!important}#ncPrintView{position:static;overflow:visible;padding:0}#ncPrintView .pv-bar{display:none!important}#ncPrintView .pv-doc{zoom:1!important}}';
     var v = document.createElement('div'); v.id = 'ncPrintView';
     v.innerHTML = '<div class="pv-doc">' + bodyHtml + '</div><div class="pv-bar">' +
-      (opts.pdf ? '<button type="button" class="btn btn-primary" id="ncPvShare" disabled><i class="fas fa-spinner fa-spin"></i> Hazırlanıyor…</button>'
+      (opts.pdf ? '<button type="button" class="btn btn-primary" id="ncPvShare" disabled title="Listeyi resim (JPG) olarak paylaşır"><i class="fas fa-spinner fa-spin"></i> Hazırlanıyor…</button>'
                 : '<button type="button" class="btn btn-primary" id="ncPvShare"><i class="fas fa-print"></i> Yazdır</button>') +
       '<button type="button" class="btn btn-dark" id="ncPvClose"><i class="fas fa-times"></i> Kapat</button></div>';
     document.body.appendChild(v);
@@ -1556,20 +1601,20 @@
     };
     fit();
     window.addEventListener('resize', fit);
-    var btn = $('ncPvShare'), file = null, pdfDoc = null;
+    var btn = $('ncPvShare'), file = null;
     if (opts.pdf) {
-      // PDF önceden hazırlanır: paylaşma menüsü dokunur dokunmaz açılsın (iPhone gecikmeli açılışa izin vermez)
+      // Resim önceden hazırlanır: paylaşma menüsü dokunur dokunmaz açılsın (iPhone gecikmeli açılışa izin vermez)
       var ready = function () { btn.disabled = false; btn.innerHTML = '<i class="fas fa-share-square"></i> Paylaş'; };
-      try { pdfDoc = opts.pdf(); } catch (e) { pdfDoc = null; }
-      if (pdfDoc) pdfDoc.getBlob(function (blob) { try { file = new File([blob], (opts.fname || 'liste') + '.pdf', { type: 'application/pdf' }); } catch (e) { file = null; } ready(); });
+      var pdfDoc = null; try { pdfDoc = opts.pdf(); } catch (e) { pdfDoc = null; }
+      if (pdfDoc) pdfToJpegFile(pdfDoc, opts.fname || 'liste').then(function (f) { file = f; ready(); }, function (e) { console.warn('Resim hazırlanamadı:', e); ready(); });
       else ready();
     }
     btn.onclick = function () {
       if (!opts.pdf) { window.print(); return; }
-      if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      if (!file) { toast('Resim hazırlanamadı; internet bağlantınızı kontrol edip yeniden deneyin.', 'warn'); return; }
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
         navigator.share({ files: [file], title: title }).catch(function (e) { if (!e || e.name !== 'AbortError') toast('Paylaşılamadı: ' + ((e && e.message) || ''), 'warn'); });
-      } else if (pdfDoc) pdfDoc.download((opts.fname || 'liste') + '.pdf'); // paylaşma desteklenmiyorsa PDF indirilir
-      else window.print();
+      } else downloadFile(file); // paylaşma desteklenmiyorsa resim indirilir
     };
     $('ncPvClose').onclick = function () { window.removeEventListener('resize', fit); v.remove(); };
   }
