@@ -2478,8 +2478,9 @@
         rows.map(function (r, i) { return '<tr><td class="n">' + (i + 1) + '</td><td class="nm"' + (forWord ? ' style="font-size:9pt;font-weight:bold"' : '') + '>' + esc(r.full_name) + '</td><td class="m">' + cellHtml(r) + '</td></tr>'; }).join('') +
         '</tbody></table>';
     };
-    var css = 'body{font-family:Arial,Helvetica,sans-serif;margin:0;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
-      'h1{font-size:11pt;margin:0 0 2mm;color:' + COL.head + '}' +
+    var css = 'html,body{-webkit-text-size-adjust:100%;text-size-adjust:100%}' + // telefon geniş sütundaki yazıyı kendiliğinden büyütmesin
+      'body{font-family:Arial,Helvetica,sans-serif;margin:0;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+      'h1{font-size:9pt;margin:0 0 2mm;color:' + COL.head + '}' +
       'table{width:calc(100% - 1mm);table-layout:fixed;border-collapse:collapse;font-size:8.5pt}' +
       'thead{display:table-header-group}tr{page-break-inside:avoid}' +
       'th,td{border:0.3mm solid #94a3b8;padding:0.6mm 1.5mm;text-align:left;vertical-align:top;overflow-wrap:anywhere;word-wrap:break-word;line-height:1.25}' +
@@ -2497,7 +2498,7 @@
     if (kind === 'word') {
       var doc = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">' +
         '<head><meta charset="utf-8"><title>' + esc(title) + '</title><style>@page WordSection1{size:21cm 29.7cm;margin:1cm}div.WordSection1{page:WordSection1}' +
-        'body{font-family:Arial;font-size:8.5pt}h1{font-size:11pt;margin:0 0 4pt;color:' + COL.head + '}table{border-collapse:collapse;width:100%;table-layout:fixed}' +
+        'body{font-family:Arial;font-size:8.5pt}h1{font-size:9pt;margin:0 0 4pt;color:' + COL.head + '}table{border-collapse:collapse;width:100%;table-layout:fixed}' +
         'th,td{border:0.5pt solid #94a3b8;padding:1pt 3pt;vertical-align:top;font-size:8.5pt;mso-line-height-rule:exactly;line-height:10pt}' +
         'th{background:' + COL.headBg + ';color:' + COL.head + '}th.n,td.n{text-align:center}td.n{color:' + COL.no + '}td.nm{color:' + COL.name + ';font-weight:bold;font-size:9pt}div.l{font-size:9pt}' +
         'tr{page-break-inside:avoid}.s{font-size:7.5pt;font-style:italic;margin-top:1pt}</style></head>' +
@@ -2522,7 +2523,7 @@
       window.pdfMake.createPdf({
         pageSize: 'A4', pageMargins: [28, 28, 28, 28],
         content: [
-          { text: title, fontSize: 11, bold: true, color: COL.head, margin: [0, 0, 0, 6] },
+          { text: title, fontSize: 8.5, bold: true, color: COL.head, margin: [0, 0, 0, 6] },
           { table: { headerRows: 1, dontBreakRows: true, widths: [18, '23%', '*'], body: body },
             layout: { hLineWidth: function () { return 0.5; }, vLineWidth: function () { return 0.5; }, hLineColor: function () { return '#94a3b8'; }, vLineColor: function () { return '#94a3b8'; },
                       paddingLeft: function () { return 3; }, paddingRight: function () { return 3; }, paddingTop: function () { return 1.5; }, paddingBottom: function () { return 1.5; } } }
