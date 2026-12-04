@@ -2478,7 +2478,7 @@
         rows.map(function (r, i) { return '<tr><td class="n">' + (i + 1) + '</td><td class="nm"' + (forWord ? ' style="font-size:9pt;font-weight:bold"' : '') + '>' + esc(r.full_name) + '</td><td class="m">' + cellHtml(r) + '</td></tr>'; }).join('') +
         '</tbody></table>';
     };
-    var css = 'html,body{-webkit-text-size-adjust:100%;text-size-adjust:100%}h1,th,td,div,span{max-height:999999px}' + // iPhone ve Android yazıyı kendiliğinden büyütmesin
+    var css = 'html,body{-webkit-text-size-adjust:none!important;text-size-adjust:none!important}h1,th,td,div,span{max-height:999999px}' + // iPhone ve Android yazıyı kendiliğinden büyütmesin
       'body{font-family:Arial,Helvetica,sans-serif;margin:0;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
       'h1{font-size:9pt;margin:0 0 2mm;color:' + COL.head + '}' +
       'table{width:calc(100% - 1mm);table-layout:fixed;border-collapse:collapse;font-size:8.5pt}' +
@@ -2488,10 +2488,10 @@
       'td.nm,td.m .l,td.m .s{font-size:9pt}td.nm{color:' + COL.name + ';font-weight:bold}.s{font-style:italic;margin-top:0.4mm}';
     if (kind === 'print') {
       var w = window.open('', '_blank', 'noopener=no'); if (!w) return;
-      w.document.write('<html><head><meta charset="utf-8"><meta name="viewport" content="width=820">' +
+      w.document.write('<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
         '<title>' + esc(title) + '</title><style>@page{size:A4 portrait;margin:10mm}' + css +
         // Dokunmatik cihazlarda (telefon/tablet) ekranın üstündeki tarayıcı çubuğu başlığı örtmesin; yazdırmaya etkisi yok
-        '@media screen and (hover:none){body{padding:75px 12px 40px}}@media screen and (hover:hover){body{padding:12px}}</style></head><body><h1>' + esc(title) + '</h1>' + tableHtml(false) + '</body></html>');
+        '@media screen and (hover:none){body{padding:40px 8px 30px}}@media screen and (hover:hover){body{padding:12px}}</style></head><body><h1>' + esc(title) + '</h1>' + tableHtml(false) + '</body></html>');
       w.document.close(); w.focus(); w.print();
       return;
     }
