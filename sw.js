@@ -15,6 +15,8 @@ self.addEventListener('push', function (e) {
   });
   // Şifre kodu: talep eden sayfa bu cihazda açıksa kod ekranı hemen doldurulur
   var fill = typeof d.fill === 'string' && /^#kod=\d{4,8}&u=[^#]*$/.test(d.fill) ? d.fill : '';
+  // Son Dakika görevlendirmesi: personel sayfası açıksa ayrıntı penceresi hemen gösterilir
+  if (!fill && typeof d.open === 'string' && /^#sd=/.test(d.open)) fill = d.open;
   // Uygulama açıkken iPhone bildirim balonunu göstermez: açık sayfalara da iletilir (sayfa içinde gösterilir)
   var target = (d.url || 'index.html').split('#')[0].split('?')[0];
   e.waitUntil(Promise.all([shown, self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {

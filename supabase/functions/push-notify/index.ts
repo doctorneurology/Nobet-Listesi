@@ -146,11 +146,19 @@ Deno.serve(async (req) => {
       const { data: all } = await db.from("assistants").select("id, full_name").eq("is_active", true);
       const a = (all ?? []).find((x) => lc(x.full_name) === lc(rec.sub));
       if (!a) results.push({ ok: 0, matched: false });
-      else results.push(await send(db, await subsOf("staff", [a.id]), {
-        title: "Son Dakika İzni görevlendirmesi",
-        body: `${dayText(rec.date)} günü ${rec.place ? rec.place + " " : ""}görevine görevlendirildiniz.`,
-        url: "personel.html", tag: "sondakika-" + rec.id + "-" + Date.now(), // her gönderim ayrı uyarı verir
-      }));
+      else {
+        // Bildirimde kimin yerine geçildiği ve varsa yönetici duyurusu (ekrana sığdığı kadar) yazar;
+        // dokununca personel sayfası ayrıntıyı (gün, yer, kimin yerine, duyurunun tamamı) gösterir.
+        const notice = String((row?.value as any)?.notice ?? "").trim();
+        const info = { d: rec.date, p: rec.place || "", a: rec.absent || "", n: notice.slice(0, 1500) };
+        const open = "#sd=" + encodeURIComponent(JSON.stringify(info));
+        results.push(await send(db, await subsOf("staff", [a.id]), {
+          title: "Son Dakika İzni görevlendirmesi",
+          body: `${rec.absent ? rec.absent + " yerine " : ""}${dayText(rec.date)} günü ${rec.place ? rec.place + " " : ""}görevine görevlendirildiniz.` +
+            (notice ? " Duyuru: " + (notice.length > 300 ? notice.slice(0, 297) + "…" : notice) : ""),
+          url: "personel.html" + open, open, tag: "sondakika-" + rec.id + "-" + Date.now(), // her gönderim ayrı uyarı verir
+        }));
+      }
     }
   }
   return new Response(JSON.stringify({ ok: true, results }), { headers: { "Content-Type": "application/json" } });

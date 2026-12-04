@@ -15,8 +15,8 @@
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-<script defer src="config.js?v=20261203k"></script>
-<script defer src="cloud-core.js?v=20261203k"></script>
+<script defer src="config.js?v=20261204a"></script>
+<script defer src="cloud-core.js?v=20261204a"></script>
 <style>
   :root { --primary:#0f172a; --accent:#3b82f6; --ok:#16a34a; --err:#dc2626; --bg:#f1f5f9; --border:#e2e8f0; --muted:#64748b; }
   * { box-sizing: border-box; }
@@ -727,20 +727,42 @@ document.addEventListener('DOMContentLoaded', function () {
     setTimeout(function () { $('cdPw1').focus(); }, 50);
     return true;
   }
+  // ---------------- Son Dakika bildirimi: "#sd=..." ile açılınca görevlendirme ayrıntısı gösterilir;
+  // pencere kapanınca sayfa normal açılıştaki gibidir (dönem açık/kapalı durumuna göre).
+  var lastSd = { h: '', t: 0 };
+  var TR_DAYS_LONG = ['Pazar', 'Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi'];
+  function showSonDakikaFromHash(h) {
+    if (!/^#sd=/.test(h || '')) return false;
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+    if (lastSd.h === h && Date.now() - lastSd.t < 60000) return true; // aynı bildirim için tek pencere
+    lastSd = { h: h, t: Date.now() };
+    var o = {};
+    try { o = JSON.parse(decodeURIComponent(h.slice(4))) || {}; } catch (e) { return true; }
+    var day = '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(o.d || '')) {
+      var p = o.d.split('-'), dt = new Date(+p[0], +p[1] - 1, +p[2]);
+      day = (+p[2]) + ' ' + C.TR_MONTHS[+p[1] - 1] + ' ' + p[0] + ' ' + TR_DAYS_LONG[dt.getDay()];
+    }
+    var msg = (o.a ? o.a + ' yerine ' : '') + (day ? day + ' günü ' : '') + (o.p ? o.p + ' görevine ' : '') + 'görevlendirildiniz.';
+    if (o.n) msg += '\n\nDuyuru:\n' + o.n;
+    C.dialog({ title: 'Son Dakika İzni görevlendirmesi', message: msg, okText: 'Kapat', cancelText: null });
+    return true;
+  }
   if (navigator.serviceWorker) {
     navigator.serviceWorker.addEventListener('message', function (e) {
-      if (e.data && e.data.type === 'nav-hash') openCodeFromHash(e.data.hash);
+      if (e.data && e.data.type === 'nav-hash') { if (!showSonDakikaFromHash(e.data.hash)) openCodeFromHash(e.data.hash); }
       // Uygulama açıkken gelen bildirim (iPhone bu durumda balon göstermez) sayfada gösterilir
       else if (e.data && e.data.type === 'push-msg' && document.visibilityState === 'visible' && (e.data.title || e.data.body))
         C.dialog({ title: e.data.title || 'Bildirim', message: e.data.body || '', cancelText: null });
     });
     try { navigator.serviceWorker.startMessages(); } catch (e) {} // bazı tarayıcılar iletileri bu çağrıya kadar bekletir
   }
-  window.addEventListener('hashchange', function () { openCodeFromHash(location.hash); });
+  window.addEventListener('hashchange', function () { if (!showSonDakikaFromHash(location.hash)) openCodeFromHash(location.hash); });
 
   // ---------------- açılış
   (async function () {
     if (openCodeFromHash(location.hash)) return;
+    showSonDakikaFromHash(location.hash); // pencere üstte; sayfa arkada normal açılır
     try {
       var s = (await client.auth.getSession()).data.session;
       if (s) { await enter(); return; }
