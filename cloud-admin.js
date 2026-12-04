@@ -1243,18 +1243,16 @@
     S.archSel = S.archSel || {};
     if (isPanelOpen() && S.tab === 'archive') renderPanel();
   }
+  var ARCH_INFO = 'Her ayın nöbet listesi, görev yerleri listesi ve nöbet istekleri listesi burada ayrıca saklanır. ' +
+    'Programdan veya istek dönemlerinden silinse bile burada kalır; yalnızca bu ekrandan (onayla) silinir. ' +
+    'Program kaydedildikçe ve istekler görüntülendikçe o ayın kaydı kendiliğinden güncellenir. ' +
+    '"Karşıya Yükle" ile bilgisayarınızdan PDF, Word, Excel veya resim olarak liste ekleyebilirsiniz (en fazla 20 MB); ' +
+    'aynı ay ve liste için yeniden yüklerseniz onay sorulup yenisiyle değiştirilir.';
   function renderArchiveTab() {
-    var h = '<div class="nc-info"><b>Eski Nöbet Kayıtları.</b> Her ayın nöbet listesi, görev yerleri listesi ve nöbet istekleri listesi burada ayrıca saklanır. ' +
-      'Programdan veya istek dönemlerinden silinse bile burada kalır; yalnızca bu ekrandan (onayla) silinir. Program kaydedildikçe ve istekler görüntülendikçe o ayın kaydı kendiliğinden güncellenir.</div>';
-    // Bilgisayardan liste yükleme
-    var now = new Date(), defMonth = S.archUpMonth || (now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0'));
-    h += '<div class="nc-subbox" style="margin-bottom:10px"><h3 class="nc-h3" style="margin-top:0"><i class="fas fa-upload" style="color:#2563eb"></i> Bilgisayardan liste yükle</h3>' +
-      '<div class="nc-toolbar" style="align-items:flex-end">' +
-      '<label class="nc-label" style="margin:0">Ay<br><input class="nc-input" type="month" id="ncArUpMonth" value="' + esc(defMonth) + '" style="min-width:150px"></label>' +
-      '<label class="nc-label" style="margin:0">Liste<br><select class="nc-input" id="ncArUpKind">' + ARCH_KINDS.map(function (k) { return '<option value="' + k[0] + '"' + (S.archUpKind === k[0] ? ' selected' : '') + '>' + esc(k[1]) + '</option>'; }).join('') + '</select></label>' +
-      '<label class="nc-label" style="margin:0;flex:1 1 220px">Dosya (PDF, Word, Excel, resim)<br><input class="nc-input" type="file" id="ncArUpFile" accept="' + ARCH_ACCEPT + '"></label>' +
-      '<button class="btn btn-success" onclick="NobetCloud.archUpload()"><i class="fas fa-cloud-upload-alt"></i> Yükle</button></div>' +
-      '<p class="nc-hint" style="margin:4px 0 0">Aynı ay ve liste için daha önce dosya yüklendiyse onay sorulup yenisiyle değiştirilir. En fazla 20 MB.</p></div>';
+    // Sağ üstte: italik "i" (üzerine gelince / telefonda dokununca açıklama) ve "Karşıya Yükle"
+    var h = '<div class="nc-arch-top"><span class="nc-arch-info"><button type="button" class="nc-arch-i" aria-label="Bilgi" onclick="NobetCloud.archInfo(event)">i</button>' +
+      '<span class="nc-arch-tip" id="ncArchTip" role="tooltip"><button type="button" class="nc-arch-tipx" aria-label="Kapat" onclick="NobetCloud.archInfo(event,false)">&times;</button>' + esc(ARCH_INFO) + '</span></span>' +
+      '<button class="btn btn-primary" onclick="NobetCloud.archUploadOpen()"><i class="fas fa-cloud-upload-alt"></i> Karşıya Yükle</button></div>';
     if (!S.archList) { loadArchiveList(); return h + '<div class="nc-empty"><i class="fas fa-spinner fa-spin"></i> Yükleniyor…</div>'; }
     if (S.archList.error) return h + '<div class="nc-warn">' + esc(S.archList.error) + '</div>';
     var months = {}; S.archList.forEach(function (x) { (months[x.month_key] = months[x.month_key] || []).push(x); });
@@ -1289,6 +1287,29 @@
     });
     return h;
   }
+  function archUploadOpen() {
+    var now = new Date(), defMonth = S.archUpMonth || (now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0'));
+    ensureModal('ncArUpModal', '<div class="modal-content nc-modal-sm">' +
+      '<div class="modal-header"><h2><i class="fas fa-cloud-upload-alt" style="color:#2563eb"></i> Bilgisayardan liste yükle</h2><span class="close-modal" onclick="NobetCloud.close(\'ncArUpModal\')">&times;</span></div>' +
+      '<label class="nc-label">Ay</label><input class="nc-input" type="month" id="ncArUpMonth" value="' + esc(defMonth) + '">' +
+      '<label class="nc-label">Liste</label><select class="nc-input" id="ncArUpKind">' + ARCH_KINDS.map(function (k) { return '<option value="' + k[0] + '"' + (S.archUpKind === k[0] ? ' selected' : '') + '>' + esc(k[1]) + '</option>'; }).join('') + '</select>' +
+      '<label class="nc-label">Dosya (PDF, Word, Excel, resim)</label><input class="nc-input" type="file" id="ncArUpFile" accept="' + ARCH_ACCEPT + '">' +
+      '<p class="nc-hint">Aynı ay ve liste için daha önce dosya yüklendiyse onay sorulup yenisiyle değiştirilir. En fazla 20 MB.</p>' +
+      '<div class="nc-row-end"><button class="btn btn-ghost nc-ghost" onclick="NobetCloud.close(\'ncArUpModal\')">Vazgeç</button><button class="btn btn-success" id="ncArUpGo" onclick="NobetCloud.archUpload()"><i class="fas fa-cloud-upload-alt"></i> Yükle</button></div></div>');
+    show('ncArUpModal');
+  }
+  // "i" açıklaması: bilgisayarda fare üzerindeyken (CSS), telefonda dokununca açılır; boş alana veya ×'e dokununca kapanır
+  function archInfo(ev, open) {
+    if (ev) ev.stopPropagation();
+    var tip = $('ncArchTip'); if (!tip) return;
+    if (open === false) { tip.classList.remove('open'); return; }
+    if (!isTouchDevice()) return;
+    tip.classList.toggle('open');
+  }
+  document.addEventListener('click', function (e) {
+    var tip = document.getElementById('ncArchTip');
+    if (tip && tip.classList.contains('open') && !tip.contains(e.target)) tip.classList.remove('open');
+  });
   async function archUpload() {
     var mon = ($('ncArUpMonth') || {}).value, kind = ($('ncArUpKind') || {}).value, fi = $('ncArUpFile'), f = fi && fi.files && fi.files[0];
     S.archUpMonth = mon; S.archUpKind = kind;
@@ -1309,6 +1330,7 @@
       if (old && old.file_path && old.file_path !== path) await c.storage.from(ARCH_BUCKET).remove([old.file_path]);
       toast(monthTitleOf(mon) + ' ' + archLabel(kind) + ' yüklendi', 'ok');
       if (fi) fi.value = '';
+      NobetCloud.close('ncArUpModal');
       if (S.archYear && S.archYear !== mon.slice(0, 4)) S.archYear = mon.slice(0, 4);
       await loadArchiveList();
     };
@@ -2992,6 +3014,12 @@
       '.nc-sen-merge{border:none;background:#fee2e2;color:#dc2626;font-weight:900;border-radius:8px;padding:0 12px;font-size:1rem;cursor:pointer;line-height:20px}.nc-sen-merge:hover{background:#fecaca}',
       '.nc-sen-ghost{position:fixed;z-index:99999;pointer-events:none;transform:translate(-50%,-50%);box-shadow:0 10px 24px rgba(0,0,0,.25);background:#fff;cursor:grabbing}',
       '.nc-archit{display:inline-flex;align-items:center;gap:4px}.nc-archit input{width:16px;height:16px}',
+      '.nc-arch-top{display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-bottom:10px}.nc-arch-info{position:relative;display:inline-flex}',
+      '.nc-arch-i{width:32px;height:32px;border-radius:50%;border:1px solid #cbd5e1;background:#fff;color:#2563eb;font:italic 700 1.15rem Georgia,"Times New Roman",serif;cursor:pointer;line-height:1}',
+      '.nc-arch-i:hover{background:#eff6ff;border-color:#93c5fd}',
+      '.nc-arch-tip{display:none;position:absolute;right:0;top:40px;width:min(360px,82vw);background:#0f172a;color:#f8fafc;border-radius:10px;padding:12px 32px 12px 14px;font-size:.84rem;line-height:1.5;z-index:60;box-shadow:0 10px 25px rgba(0,0,0,.25);text-align:left}',
+      '.nc-arch-tip.open{display:block}@media (hover:hover){.nc-arch-info:hover .nc-arch-tip{display:block}.nc-arch-tipx{display:none}}',
+      '.nc-arch-tipx{position:absolute;top:4px;right:8px;border:none;background:none;color:#cbd5e1;font-size:1.3rem;cursor:pointer;line-height:1}',
       '.nc-genlist{max-height:50vh;overflow:auto;border:1px solid #e2e8f0;border-radius:10px}.nc-genitem{display:flex;align-items:center;gap:10px;padding:9px 10px;border-bottom:1px solid #f1f5f9;cursor:pointer}',
       '.nc-genitem:hover{background:#f8fafc}.nc-genitem input{width:18px;height:18px;flex:none}.nc-genitem .nc-name{flex:1}',
       '@media (max-width:760px){.nc-toolbar .btn{flex:1 1 auto;justify-content:center}.nc-sen-row{padding:6px;gap:6px}.nc-sen-chip{padding:7px 10px;font-size:.88rem}.nc-sen-eq{font-size:1.5rem;margin-left:14px}}',
@@ -3093,7 +3121,7 @@
     senRow: senRow, senMerge: senMerge,
     senSplit: function (i) { var o = seniorityState().order; if (o[i]) senSplit(o[i]); },
     adm: adm,
-    archOpen: archOpen, archDelete: archDelete, archUpload: archUpload,
+    archOpen: archOpen, archDelete: archDelete, archUpload: archUpload, archUploadOpen: archUploadOpen, archInfo: archInfo,
     archYear: function (y) { S.archYear = y; renderPanel(); },
     archSel: function (id, on) { S.archSel = S.archSel || {}; if (on) S.archSel[id] = true; else delete S.archSel[id]; renderPanel(); },
     archSelAll: function (on) {
