@@ -1517,7 +1517,7 @@
       return sel + '{' + rule.slice(i + 1) + '}';
     }).join('');
   }
-  function printDoc(title, css, bodyHtml) {
+  function printDoc(title, css, bodyHtml, opts) {
     var touch = !!(window.matchMedia && window.matchMedia('(hover:none) and (pointer:coarse)').matches);
     if (!touch) {
       var w = window.open('', '_blank', 'noopener=no'); if (!w) return;
@@ -1526,23 +1526,52 @@
       w.document.close(); w.focus(); w.print();
       return;
     }
+    // Telefon/tablet: liste ekrana sığacak kadar küçültülür; "Paylaş" (PDF) ve "Kapat" yan yana, listenin altında
+    opts = opts || {};
     var old = document.getElementById('ncPrintView'); if (old) old.remove();
     var st = document.getElementById('ncPrintStyle');
     if (!st) { st = document.createElement('style'); st.id = 'ncPrintStyle'; document.head.appendChild(st); }
-    st.textContent = '#ncPrintView{position:fixed;top:0;left:0;right:0;bottom:0;z-index:100000;background:#fff;overflow:auto;-webkit-overflow-scrolling:touch;color:#000}' +
-      '#ncPrintView .pv-bar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;align-items:center;background:#f8fafc;border-bottom:1px solid #e2e8f0;padding:calc(env(safe-area-inset-top,0px) + 0.5cm) 10px 10px}' +
-      '#ncPrintView .pv-bar b{margin-right:auto;font-size:.95rem;color:#0f172a}#ncPrintView .pv-bar .btn{width:auto}' +
-      '#ncPrintView .pv-doc{padding:12px 8px 40px;-webkit-text-size-adjust:none;text-size-adjust:none}' +
+    st.textContent = '#ncPrintView{position:fixed;top:0;left:0;right:0;bottom:0;z-index:100000;background:#fff;overflow:auto;-webkit-overflow-scrolling:touch;color:#000;box-sizing:border-box;' +
+        'padding:calc(env(safe-area-inset-top,0px) + 9mm) 8px calc(env(safe-area-inset-bottom,0px) + 10px)}' +
+      '#ncPrintView .pv-doc{-webkit-text-size-adjust:none;text-size-adjust:none}' +
+      '#ncPrintView .pv-bar{display:flex;gap:10px;justify-content:center;margin-top:12px}' +
+      '#ncPrintView .pv-bar .btn{flex:1 1 0;max-width:220px;width:auto;justify-content:center;padding:11px 12px;font-size:.95rem}' +
       scopeCss(css, '#ncPrintView .pv-doc') +
       '@media print{@page{size:A4 portrait;margin:10mm}html,body{margin:0!important;padding:0!important;background:#fff!important;height:auto!important;overflow:visible!important}' +
-      'body>*:not(#ncPrintView){display:none!important}#ncPrintView{position:static;overflow:visible}#ncPrintView .pv-bar{display:none!important}#ncPrintView .pv-doc{padding:0}}';
+      'body>*:not(#ncPrintView){display:none!important}#ncPrintView{position:static;overflow:visible;padding:0}#ncPrintView .pv-bar{display:none!important}#ncPrintView .pv-doc{zoom:1!important}}';
     var v = document.createElement('div'); v.id = 'ncPrintView';
-    v.innerHTML = '<div class="pv-bar"><b>' + esc(title) + '</b><button type="button" class="btn btn-primary" id="ncPvPrint"><i class="fas fa-print"></i> Yazdır / PDF</button>' +
-      '<button type="button" class="btn btn-dark" id="ncPvClose"><i class="fas fa-times"></i> Kapat</button></div><div class="pv-doc">' + bodyHtml + '</div>';
+    v.innerHTML = '<div class="pv-doc">' + bodyHtml + '</div><div class="pv-bar">' +
+      (opts.pdf ? '<button type="button" class="btn btn-primary" id="ncPvShare" disabled><i class="fas fa-spinner fa-spin"></i> Hazırlanıyor…</button>'
+                : '<button type="button" class="btn btn-primary" id="ncPvShare"><i class="fas fa-print"></i> Yazdır</button>') +
+      '<button type="button" class="btn btn-dark" id="ncPvClose"><i class="fas fa-times"></i> Kapat</button></div>';
     document.body.appendChild(v);
-    $('ncPvPrint').onclick = function () { window.print(); };
-    $('ncPvClose').onclick = function () { v.remove(); };
-    try { window.print(); } catch (e) { /* önizlemedeki düğmeyle yazdırılabilir */ }
+    var doc = v.querySelector('.pv-doc'), bar = v.querySelector('.pv-bar');
+    var fit = function () {
+      doc.style.zoom = 1;
+      var cs = getComputedStyle(v);
+      var availH = v.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - bar.offsetHeight - 14;
+      var availW = v.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      var sc = Math.min(1, availH / Math.max(1, doc.scrollHeight), availW / Math.max(1, doc.scrollWidth));
+      doc.style.zoom = sc > 0.2 ? sc : 0.2;
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    var btn = $('ncPvShare'), file = null, pdfDoc = null;
+    if (opts.pdf) {
+      // PDF önceden hazırlanır: paylaşma menüsü dokunur dokunmaz açılsın (iPhone gecikmeli açılışa izin vermez)
+      var ready = function () { btn.disabled = false; btn.innerHTML = '<i class="fas fa-share-square"></i> Paylaş'; };
+      try { pdfDoc = opts.pdf(); } catch (e) { pdfDoc = null; }
+      if (pdfDoc) pdfDoc.getBlob(function (blob) { try { file = new File([blob], (opts.fname || 'liste') + '.pdf', { type: 'application/pdf' }); } catch (e) { file = null; } ready(); });
+      else ready();
+    }
+    btn.onclick = function () {
+      if (!opts.pdf) { window.print(); return; }
+      if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+        navigator.share({ files: [file], title: title }).catch(function (e) { if (!e || e.name !== 'AbortError') toast('Paylaşılamadı: ' + ((e && e.message) || ''), 'warn'); });
+      } else if (pdfDoc) pdfDoc.download((opts.fname || 'liste') + '.pdf'); // paylaşma desteklenmiyorsa PDF indirilir
+      else window.print();
+    };
+    $('ncPvClose').onclick = function () { window.removeEventListener('resize', fit); v.remove(); };
   }
 
   function showCodes(rows, title) {
@@ -2520,7 +2549,7 @@
       'th,td{border:0.3mm solid #94a3b8;padding:0.6mm 1.5mm;text-align:left;vertical-align:top;overflow-wrap:anywhere;word-wrap:break-word;line-height:1.25}' +
       'th{background:' + COL.headBg + ';color:' + COL.head + '}th.n,td.n{text-align:center;padding-left:0.5mm;padding-right:0.5mm}td.n{color:' + COL.no + '}' +
       'td.nm,td.m .l,td.m .s{font-size:9pt}td.nm{color:' + COL.name + ';font-weight:bold}.s{font-style:italic;margin-top:0.4mm}';
-    if (kind === 'print') { printDoc(title, css, '<h1>' + esc(title) + '</h1>' + tableHtml(false)); return; }
+    if (kind === 'print') { printDoc(title, css, '<h1>' + esc(title) + '</h1>' + tableHtml(false), { pdf: function () { return msgExport('pdfobj'); }, fname: fname }); return; }
     if (kind === 'word') {
       var doc = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">' +
         '<head><meta charset="utf-8"><title>' + esc(title) + '</title><style>@page WordSection1{size:21cm 29.7cm;margin:1cm}div.WordSection1{page:WordSection1}' +
@@ -2534,8 +2563,8 @@
       document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 200);
       return;
     }
-    if (kind === 'pdf') {
-      if (!window.pdfMake) { alertBox('PDF', 'PDF kütüphanesi yüklenemedi; internet bağlantınızı kontrol edin.'); return; }
+    if (kind === 'pdf' || kind === 'pdfobj') { // pdfobj: paylaşım için PDF nesnesi döner (indirilmez)
+      if (!window.pdfMake) { if (kind === 'pdfobj') return null; alertBox('PDF', 'PDF kütüphanesi yüklenemedi; internet bağlantınızı kontrol edin.'); return; }
       var pdfLine = function (ln) {
         return { text: ln.parts.map(function (pt) { return { text: pt.t, color: pt.c, bold: !!pt.b, italics: !!pt.i || !!ln.small }; }),
                  fontSize: 8.5, margin: ln.small ? [0, 1, 0, 0] : [0, 0, 0, 0] };
@@ -2546,7 +2575,7 @@
           return [{ text: String(i + 1), alignment: 'center', color: COL.no }, { text: r.full_name, bold: true, color: COL.name, fontSize: 8.5 },
             { stack: linesOf(r).map(pdfLine) }];
         }));
-      window.pdfMake.createPdf({
+      var pdfDoc = window.pdfMake.createPdf({
         pageSize: 'A4', pageMargins: [28, 28, 28, 28],
         content: [
           { text: title, fontSize: 8.5, bold: true, color: COL.head, margin: [0, 0, 0, 6] },
@@ -2555,7 +2584,9 @@
                       paddingLeft: function () { return 3; }, paddingRight: function () { return 3; }, paddingTop: function () { return 1.5; }, paddingBottom: function () { return 1.5; } } }
         ],
         defaultStyle: { fontSize: 8, lineHeight: 1.1 }
-      }).download(fname + '.pdf');
+      });
+      if (kind === 'pdfobj') return pdfDoc;
+      pdfDoc.download(fname + '.pdf');
     }
   }
 
