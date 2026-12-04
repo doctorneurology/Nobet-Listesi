@@ -1562,6 +1562,23 @@
     var a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
     document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
+  function isTouchDevice() { return !!(window.matchMedia && window.matchMedia('(hover:none) and (pointer:coarse)').matches); }
+  // Telefon/tablette dosya, geçici internet adresi (bağlantı) olarak değil, dosyanın kendisi olarak paylaşılır.
+  // Paylaşma desteklenmiyorsa (bilgisayar) dosya indirilir.
+  function deliverFile(blob, name, type) {
+    var file = null; try { file = new File([blob], name, { type: type || blob.type }); } catch (e) { file = null; }
+    if (file && isTouchDevice() && navigator.canShare && navigator.canShare({ files: [file] })) {
+      var share = function () { return navigator.share({ files: [file] }); }; // yalnızca dosya: başlık/adres eklenmez
+      share().catch(function (e) {
+        if (e && e.name === 'AbortError') return;
+        // Dosya hazırlanırken dokunma süresi dolduysa (iPhone) bir kez daha dokunarak paylaşılır
+        C.dialog({ title: 'Dosya hazır', message: name, okText: 'Paylaş', cancelText: 'Vazgeç' })
+          .then(function (ok) { if (ok) share().catch(function (e2) { if (!e2 || e2.name !== 'AbortError') toast('Paylaşılamadı', 'warn'); }); });
+      });
+      return;
+    }
+    downloadFile(file || new File([blob], name));
+  }
   function printDoc(title, css, bodyHtml, opts) {
     var touch = !!(window.matchMedia && window.matchMedia('(hover:none) and (pointer:coarse)').matches);
     if (!touch) {
@@ -1613,7 +1630,7 @@
       if (!opts.pdf) { window.print(); return; }
       if (!file) { toast('Resim hazırlanamadı; internet bağlantınızı kontrol edip yeniden deneyin.', 'warn'); return; }
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        navigator.share({ files: [file], title: title }).catch(function (e) { if (!e || e.name !== 'AbortError') toast('Paylaşılamadı: ' + ((e && e.message) || ''), 'warn'); });
+        navigator.share({ files: [file] }).catch(function (e) { if (!e || e.name !== 'AbortError') toast('Paylaşılamadı: ' + ((e && e.message) || ''), 'warn'); });
       } else downloadFile(file); // paylaşma desteklenmiyorsa resim indirilir
     };
     $('ncPvClose').onclick = function () { window.removeEventListener('resize', fit); v.remove(); };
@@ -2603,9 +2620,7 @@
         'th{background:' + COL.headBg + ';color:' + COL.head + '}th.n,td.n{text-align:center}td.n{color:' + COL.no + '}td.nm{color:' + COL.name + ';font-weight:bold;font-size:9pt}div.l{font-size:9pt}' +
         'tr{page-break-inside:avoid}div.s{font-size:9pt;font-style:italic;margin-top:1pt}</style></head>' +
         '<body><div class="WordSection1"><h1>' + esc(title) + '</h1>' + tableHtml(true) + '</div></body></html>';
-      var blob = new Blob(['﻿', doc], { type: 'application/msword' });
-      var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname + '.doc';
-      document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 200);
+      deliverFile(new Blob(['\ufeff', doc], { type: 'application/msword' }), fname + '.doc', 'application/msword');
       return;
     }
     if (kind === 'pdf' || kind === 'pdfobj') { // pdfobj: paylaşım için PDF nesnesi döner (indirilmez)
@@ -2631,7 +2646,8 @@
         defaultStyle: { fontSize: 8, lineHeight: 1.1 }
       });
       if (kind === 'pdfobj') return pdfDoc;
-      pdfDoc.download(fname + '.pdf');
+      if (isTouchDevice()) pdfDoc.getBlob(function (b) { deliverFile(b, fname + '.pdf', 'application/pdf'); });
+      else pdfDoc.download(fname + '.pdf');
     }
   }
 
@@ -2882,6 +2898,7 @@
     senRow: senRow, senMerge: senMerge,
     senSplit: function (i) { var o = seniorityState().order; if (o[i]) senSplit(o[i]); },
     adm: adm,
+    deliverFile: deliverFile, pdfToJpegFile: pdfToJpegFile, isTouchDevice: isTouchDevice,
     isCloudAssistant: function (name) { return !!cloudAssistantByName(name); },
     toggleReqHistory: function () { S.showReqHistory = !S.showReqHistory; renderPanel(); },
     issueReqCode: issueReqCode, cancelReq: cancelReq,

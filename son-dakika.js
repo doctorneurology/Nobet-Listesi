@@ -559,14 +559,23 @@
         (rows.length ? '<table><thead><tr><th>Tarih</th><th>Görev Yeri</th><th>Görevlendirilen Asistan</th></tr></thead><tbody>' +
         rows.map(function (r) { return '<tr><td>' + esc(dayText(r.date)) + '</td><td class="p">' + esc(r.place || '') + '</td><td class="s">' + esc(r.sub) + '</td></tr>'; }).join('') +
         '</tbody></table>' : '') + '</div></body></html>';
-      var blob = new Blob(['﻿', html], { type: 'application/msword' });
+      var blob = new Blob(['\ufeff', html], { type: 'application/msword' });
+      var NC = window.NobetCloud;
+      if (NC && NC.deliverFile) { NC.deliverFile(blob, fname + '.doc', 'application/msword'); return; } // telefonda dosya olarak paylaşılır
       var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname + '.doc';
       document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 200);
       return;
     }
     if (typeof pdfMake === 'undefined') { C.dialog({ title: 'Çıktı', message: 'PDF kütüphanesi yüklenemedi; internet bağlantınızı kontrol edin.', cancelText: null }); return; }
-    if (kind === 'pdf') pdfMake.createPdf(docDef(rows)).download(fname + '.pdf');
-    else if (kind === 'png') downloadPdfMakeAsPng(docDef(rows), fname + '.png');
+    var NC = window.NobetCloud, touch = !!(NC && NC.isTouchDevice && NC.isTouchDevice());
+    // Telefon/tablette çıktı, geçici bir internet adresi yerine dosyanın kendisi olarak paylaşılır (resim JPG olarak)
+    if (kind === 'pdf') {
+      var pd = pdfMake.createPdf(docDef(rows));
+      if (touch) pd.getBlob(function (b) { NC.deliverFile(b, fname + '.pdf', 'application/pdf'); }); else pd.download(fname + '.pdf');
+    } else if (kind === 'png') {
+      if (touch && NC.pdfToJpegFile) NC.pdfToJpegFile(pdfMake.createPdf(docDef(rows)), fname).then(function (f) { NC.deliverFile(f, f.name, 'image/jpeg'); }, function () { downloadPdfMakeAsPng(docDef(rows), fname + '.png'); });
+      else downloadPdfMakeAsPng(docDef(rows), fname + '.png');
+    }
   }
 
   // ------------------------------------------------------------------ Dışa açık işlemler
