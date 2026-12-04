@@ -2449,17 +2449,7 @@
         });
         if (cal.length) L.push({ parts: [{ t: 'Takvim: ', c: COL.label, b: true }].concat(cal) });
         String(msgBody(r) || '').trim().split(/\r?\n/).forEach(function (ln) { if (ln.trim()) L.push({ parts: [{ t: ln, c: COL.body }] }); });
-        // İstenen / istenmeyen / izinli gün sayıları
-        var cnt = {}; TYPES.forEach(function (ty) { cnt[ty[0]] = [0, 0]; });
-        Object.keys(marks).forEach(function (ds) { var c = cnt[marks[ds]]; if (c) c[isWeekend(ds) ? 1 : 0]++; });
-        // Sıfır olan kısım (ör. "0 hafta sonu") ve hiç işareti olmayan tür gösterilmez
-        var cl = [];
-        TYPES.forEach(function (ty) {
-          var txt = countText(cnt[ty[0]][0], cnt[ty[0]][1]); if (!txt) return;
-          if (cl.length) cl.push(sep());
-          cl.push({ t: ty[1] + ' gün: ' + txt, c: COL[ty[0]] });
-        });
-        if (cl.length) L.push({ small: true, parts: cl });
+        // (İstenen / istenmeyen / izinli gün sayıları satırı çıktıda gösterilmez — kullanıcı kararı 2026-12-04)
       }
       // Tutacağı nöbet (2. Asistanlar; önce Supabase'teki ortak kopya)
       var t = cloudDuty[lc(r.full_name)];
@@ -2500,7 +2490,7 @@
       w.document.write('<html><head><meta charset="utf-8"><meta name="viewport" content="width=820">' +
         '<title>' + esc(title) + '</title><style>@page{size:A4 portrait;margin:10mm}' + css +
         // Dokunmatik cihazlarda (telefon/tablet) ekranın üstündeki tarayıcı çubuğu başlığı örtmesin; yazdırmaya etkisi yok
-        '@media screen and (hover:none){body{padding:150px 12px 40px}}@media screen and (hover:hover){body{padding:12px}}</style></head><body><h1>' + esc(title) + '</h1>' + tableHtml(false) + '</body></html>');
+        '@media screen and (hover:none){body{padding:75px 12px 40px}}@media screen and (hover:hover){body{padding:12px}}</style></head><body><h1>' + esc(title) + '</h1>' + tableHtml(false) + '</body></html>');
       w.document.close(); w.focus(); w.print();
       return;
     }
