@@ -2478,14 +2478,14 @@
         rows.map(function (r, i) { return '<tr><td class="n">' + (i + 1) + '</td><td class="nm"' + (forWord ? ' style="font-size:9pt;font-weight:bold"' : '') + '>' + esc(r.full_name) + '</td><td class="m">' + cellHtml(r) + '</td></tr>'; }).join('') +
         '</tbody></table>';
     };
-    var css = 'html,body{-webkit-text-size-adjust:100%;text-size-adjust:100%}' + // telefon geniş sütundaki yazıyı kendiliğinden büyütmesin
+    var css = 'html,body{-webkit-text-size-adjust:100%;text-size-adjust:100%}h1,th,td,div,span{max-height:999999px}' + // iPhone ve Android yazıyı kendiliğinden büyütmesin
       'body{font-family:Arial,Helvetica,sans-serif;margin:0;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
       'h1{font-size:9pt;margin:0 0 2mm;color:' + COL.head + '}' +
       'table{width:calc(100% - 1mm);table-layout:fixed;border-collapse:collapse;font-size:8.5pt}' +
       'thead{display:table-header-group}tr{page-break-inside:avoid}' +
       'th,td{border:0.3mm solid #94a3b8;padding:0.6mm 1.5mm;text-align:left;vertical-align:top;overflow-wrap:anywhere;word-wrap:break-word;line-height:1.25}' +
       'th{background:' + COL.headBg + ';color:' + COL.head + '}th.n,td.n{text-align:center;padding-left:0.5mm;padding-right:0.5mm}td.n{color:' + COL.no + '}' +
-      'td.nm,td.m .l{font-size:9pt}td.nm{color:' + COL.name + ';font-weight:bold}.s{font-size:7.5pt;font-style:italic;margin-top:0.4mm}';
+      'td.nm,td.m .l,td.m .s{font-size:9pt}td.nm{color:' + COL.name + ';font-weight:bold}.s{font-style:italic;margin-top:0.4mm}';
     if (kind === 'print') {
       var w = window.open('', '_blank', 'noopener=no'); if (!w) return;
       w.document.write('<html><head><meta charset="utf-8"><meta name="viewport" content="width=820">' +
@@ -2501,7 +2501,7 @@
         'body{font-family:Arial;font-size:8.5pt}h1{font-size:9pt;margin:0 0 4pt;color:' + COL.head + '}table{border-collapse:collapse;width:100%;table-layout:fixed}' +
         'th,td{border:0.5pt solid #94a3b8;padding:1pt 3pt;vertical-align:top;font-size:8.5pt;mso-line-height-rule:exactly;line-height:10pt}' +
         'th{background:' + COL.headBg + ';color:' + COL.head + '}th.n,td.n{text-align:center}td.n{color:' + COL.no + '}td.nm{color:' + COL.name + ';font-weight:bold;font-size:9pt}div.l{font-size:9pt}' +
-        'tr{page-break-inside:avoid}.s{font-size:7.5pt;font-style:italic;margin-top:1pt}</style></head>' +
+        'tr{page-break-inside:avoid}div.s{font-size:9pt;font-style:italic;margin-top:1pt}</style></head>' +
         '<body><div class="WordSection1"><h1>' + esc(title) + '</h1>' + tableHtml(true) + '</div></body></html>';
       var blob = new Blob(['﻿', doc], { type: 'application/msword' });
       var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname + '.doc';
@@ -2512,7 +2512,7 @@
       if (!window.pdfMake) { alertBox('PDF', 'PDF kütüphanesi yüklenemedi; internet bağlantınızı kontrol edin.'); return; }
       var pdfLine = function (ln) {
         return { text: ln.parts.map(function (pt) { return { text: pt.t, color: pt.c, bold: !!pt.b, italics: !!pt.i || !!ln.small }; }),
-                 fontSize: ln.small ? 7 : 8.5, margin: ln.small ? [0, 1, 0, 0] : [0, 0, 0, 0] };
+                 fontSize: 8.5, margin: ln.small ? [0, 1, 0, 0] : [0, 0, 0, 0] };
       };
       var hd = function (t, al) { return { text: t, bold: true, fillColor: COL.headBg, color: COL.head, alignment: al || 'left' }; };
       var body = [[hd('No', 'center'), hd('Ad Soyad'), hd('İstek Mesajı')]]
