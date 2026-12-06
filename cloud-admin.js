@@ -1093,13 +1093,14 @@
     ['backup', 'fa-file-export', 'Yedekleme'],
     ['audit', 'fa-history', 'Değişiklik Kaydı'],
     ['archive', 'fa-archive', 'Eski Nöbet Kayıtları'],
-    ['adminset', 'fa-user-shield', 'Yönetici Ayarları']
+    ['adminset', 'fa-user-shield', 'Yönetici Ayarları'],
+    ['ideas', 'fa-lightbulb', 'Geliştirme Fikirleri']
   ];
   // Üst düzey düğmeler; birden çok alt sekmesi olanlar içte ikinci bir sıra gösterir
   var GROUPS = [
     ['assistants', 'fa-user-md', 'Asistanlar', ['assistants']],
     ['places', 'fa-map-marked-alt', 'Çalışma ve Nöbet Yerleri', ['special', 'work', 'rules', 'joker']],
-    ['settings', 'fa-cog', 'Ayarlar', ['backup', 'audit', 'archive', 'adminset']]
+    ['settings', 'fa-cog', 'Ayarlar', ['backup', 'audit', 'archive', 'adminset', 'ideas']]
   ];
   var GROUP_LAST = {};
   function groupOf(leaf) { for (var i = 0; i < GROUPS.length; i++) if (GROUPS[i][3].indexOf(leaf) >= 0) return GROUPS[i]; return GROUPS[0]; }
@@ -1427,6 +1428,7 @@
     else if (S.tab === 'backup') body.innerHTML = renderBackup();
     else if (S.tab === 'adminset') body.innerHTML = renderAdminSettings();
     else if (S.tab === 'archive') body.innerHTML = renderArchiveTab();
+    else if (S.tab === 'ideas') body.innerHTML = renderIdeas();
     else if (S.tab === 'audit') {
       if (!S.isAdmin) body.innerHTML = '<div class="nc-empty"><i class="fas fa-lock"></i> Değişiklik kaydı kişisel bilgiler içerdiği için yalnızca <a href="#" onclick="NobetCloud.openLogin(function(){NobetCloud.openAdminPanel(\'audit\')});return false;">yönetici girişiyle</a> görüntülenir. Kayıt her durumda tutulmaya devam eder.</div>';
       else { body.innerHTML = '<div class="nc-empty"><i class="fas fa-spinner fa-spin"></i></div>'; loadAudit(); }
@@ -1626,6 +1628,73 @@
     confirmBox(on ? 'Tümünden İstek Al' : 'Kimseden İstek Alma', on ? 'Tüm asistanlardan istek alınacak şekilde ayarlansın mı?' : 'Hiçbir asistandan istek alınmayacak şekilde ayarlansın mı?', function () {
       v.blocked = on ? v.blocked.filter(function (x) { return act.indexOf(x) < 0; }) : act.slice();
       saveReqSettings(v);
+    });
+  }
+
+
+  // ------------------------------------------------------------------ Geliştirme Fikirleri (yalnızca not defteri)
+  // app_settings 'dev_ideas' = { items: [{ id, text, created_at }] }
+  async function loadIdeas() {
+    var r = await C.getClient().from('app_settings').select('*').eq('key', 'dev_ideas').maybeSingle();
+    S.ideas = r.error ? { error: C.friendlyError(r.error) } : { row: r.data || null, items: (r.data && r.data.value && Array.isArray(r.data.value.items)) ? r.data.value.items : [] };
+    S.ideaSel = S.ideaSel || {};
+    if (isPanelOpen() && S.tab === 'ideas') renderPanel();
+  }
+  async function saveIdeas(items, msg) {
+    var c = C.getClient(), row = S.ideas && S.ideas.row, value = { items: items };
+    var r = row ? await c.from('app_settings').update({ value: value }).eq('key', 'dev_ideas').eq('version', row.version).select()
+                : await c.from('app_settings').insert({ key: 'dev_ideas', value: value }).select();
+    if (r.error || !r.data || !r.data.length) { alertBox('Kaydedilemedi', r.error ? C.friendlyError(r.error) : 'Notlar başka bir oturumda değişti; güncel hâli yüklendi, lütfen tekrar deneyin.'); return loadIdeas(); }
+    S.ideas = { row: r.data[0], items: items };
+    if (msg) toast(msg, 'ok');
+    renderPanel();
+  }
+  function renderIdeas() {
+    if (!S.ideas) { loadIdeas(); return '<div class="nc-empty"><i class="fas fa-spinner fa-spin"></i> Yükleniyor…</div>'; }
+    if (S.ideas.error) return '<div class="nc-warn">' + esc(S.ideas.error) + '</div>';
+    var items = S.ideas.items, nSel = items.filter(function (x) { return S.ideaSel[x.id]; }).length;
+    var h = '<div class="nc-subbox" style="margin-bottom:10px"><label class="nc-label" style="margin-top:0" for="ncIdeaNew">Yeni fikir</label>' +
+      '<textarea class="nc-input" id="ncIdeaNew" rows="3" maxlength="4000" placeholder="Aklınıza gelen geliştirme fikrini yazın…" style="resize:vertical"></textarea>' +
+      '<div class="nc-row-end" style="margin-top:6px"><button class="btn btn-success" onclick="NobetCloud.ideaAdd()"><i class="fas fa-plus"></i> Ekle</button></div></div>';
+    if (!items.length) return h + '<div class="nc-empty">Henüz not yok.</div>';
+    h += '<div class="nc-toolbar"><label class="nc-check" style="margin:0"><input type="checkbox" ' + (nSel && nSel === items.length ? 'checked' : '') + ' onchange="NobetCloud.ideaSelAll(this.checked)"> Tümünü seç</label>' +
+      '<button class="btn btn-ghost nc-ghost" onclick="NobetCloud.ideaCopy(' + (nSel ? 'true' : 'false') + ')"><i class="fas fa-copy"></i> ' + (nSel ? 'Seçilenleri kopyala (' + nSel + ')' : 'Tümünü kopyala') + '</button>' +
+      '<button class="btn nc-red" ' + (nSel ? '' : 'disabled') + ' onclick="NobetCloud.ideaDelete()"><i class="fas fa-trash"></i> Seçilenleri sil (' + nSel + ')</button></div>';
+    h += '<div class="nc-list">' + items.map(function (x, i) {
+      return '<div class="nc-item nc-idea"><input type="checkbox" style="width:18px;height:18px;flex:none" ' + (S.ideaSel[x.id] ? 'checked' : '') + ' onchange="NobetCloud.ideaSel(\'' + esc(x.id) + '\',this.checked)">' +
+        '<span class="nc-rank">' + (i + 1) + '.</span><span class="nc-idea-text">' + esc(x.text) + '<small>' + esc(C.fmtDateTime(x.created_at)) + '</small></span>' +
+        '<span class="nc-actions"><button title="Kopyala" onclick="NobetCloud.ideaCopyOne(\'' + esc(x.id) + '\')"><i class="fas fa-copy"></i></button>' +
+        '<button title="Sil" class="danger" onclick="NobetCloud.ideaDelete(\'' + esc(x.id) + '\')"><i class="fas fa-trash"></i></button></span></div>';
+    }).join('') + '</div>';
+    return h;
+  }
+  function ideaAdd() {
+    var el = $('ncIdeaNew'), t = el ? el.value.trim() : '';
+    if (!t) { if (el) el.focus(); return; }
+    var items = (S.ideas.items || []).concat([{ id: 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), text: t, created_at: new Date().toISOString() }]);
+    saveIdeas(items, 'Fikir eklendi');
+  }
+  function copyText(t, n) {
+    var done = function () { toast(n + ' not kopyalandı', 'ok'); };
+    var fallback = function () { C.dialog({ title: 'Metni Kopyalayın', message: 'Otomatik kopyalanamadı. Metin seçili durumda; Ctrl+C (telefonda uzun basıp Kopyala) ile kopyalayın.', input: true, value: t, readonly: true, cancelText: null, okText: 'Tamam' }); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, fallback);
+    else fallback();
+  }
+  function ideaCopy(onlySel) {
+    var items = (S.ideas.items || []).filter(function (x) { return !onlySel || S.ideaSel[x.id]; });
+    if (!items.length) return;
+    copyText(items.map(function (x, i) { return (i + 1) + '. ' + x.text; }).join('\n'), items.length);
+  }
+  function ideaCopyOne(id) { var x = (S.ideas.items || []).find(function (y) { return y.id === id; }); if (x) copyText(x.text, 1); }
+  function ideaDelete(id) {
+    var items = S.ideas.items || [];
+    var del = id ? items.filter(function (x) { return x.id === id; }) : items.filter(function (x) { return S.ideaSel[x.id]; });
+    if (!del.length) return;
+    confirmBox(del.length > 1 ? 'Notları Sil' : 'Notu Sil', (del.length > 1 ? del.length + ' not' : 'Bu not') + ' silinecek. Devam edilsin mi?\n\n' +
+      del.map(function (x) { return '• ' + (x.text.length > 90 ? x.text.slice(0, 87) + '…' : x.text); }).join('\n'), function () {
+      var ids = del.map(function (x) { return x.id; });
+      ids.forEach(function (k) { delete S.ideaSel[k]; });
+      saveIdeas(items.filter(function (x) { return ids.indexOf(x.id) < 0; }), del.length + ' not silindi');
     });
   }
 
@@ -3142,6 +3211,7 @@
       '.nc-switch{appearance:none;-webkit-appearance:none;width:46px;height:26px;border-radius:13px;background:#cbd5e1;position:relative;cursor:pointer;flex:none;transition:background .2s}',
       '.nc-switch::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:left .2s}',
       '.nc-switch:checked{background:#16a34a}.nc-switch:checked::after{left:23px}',
+      '.nc-idea{align-items:flex-start}.nc-idea-text{flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;color:#0f172a}.nc-idea-text small{display:block;color:#94a3b8;font-size:.72rem;margin-top:3px}',
       '.nc-genlist{max-height:50vh;overflow:auto;border:1px solid #e2e8f0;border-radius:10px}.nc-genitem{display:flex;align-items:center;gap:10px;padding:9px 10px;border-bottom:1px solid #f1f5f9;cursor:pointer}',
       '.nc-genitem:hover{background:#f8fafc}.nc-genitem input{width:18px;height:18px;flex:none}.nc-genitem .nc-name{flex:1}',
       '@media (max-width:760px){.nc-toolbar .btn{flex:1 1 auto;justify-content:center}.nc-sen-row{padding:6px;gap:6px}.nc-sen-chip{padding:7px 10px;font-size:.88rem}.nc-sen-eq{font-size:1.5rem;margin-left:14px}}',
@@ -3243,6 +3313,9 @@
     senRow: senRow, senMerge: senMerge,
     senSplit: function (i) { var o = seniorityState().order; if (o[i]) senSplit(o[i]); },
     adm: adm,
+    ideaAdd: ideaAdd, ideaCopy: ideaCopy, ideaCopyOne: ideaCopyOne, ideaDelete: ideaDelete,
+    ideaSel: function (id, on) { S.ideaSel = S.ideaSel || {}; if (on) S.ideaSel[id] = true; else delete S.ideaSel[id]; renderPanel(); },
+    ideaSelAll: function (on) { S.ideaSel = {}; if (on && S.ideas && S.ideas.items) S.ideas.items.forEach(function (x) { S.ideaSel[x.id] = true; }); renderPanel(); },
     openAnnounce: openAnnounce, annSend: annSend,
     annTo: function (all) { S.annAll = !!all; var pk = $('ncAnnPick'); if (pk) pk.style.display = all ? 'none' : 'block'; renderAnnList(); },
     annFilter: function (v) { S.annQ = v; renderAnnList(); },
