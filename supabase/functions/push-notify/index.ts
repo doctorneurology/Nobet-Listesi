@@ -138,6 +138,19 @@ Deno.serve(async (req) => {
         results.push({ ok: 0 });
       }
     } else results.push({ ok: 0 });
+  } else if (ev.type === "announce" && ev.announcement_id) {
+    // Yönetici duyurusu → tüm veya seçilen aktif asistanların cihazları; dokununca personel sayfasında tam metin
+    const { data: an } = await db.from("announcements").select("id, title, body, target_all, target_ids").eq("id", ev.announcement_id).maybeSingle();
+    if (an) {
+      const { data: act } = await db.from("assistants").select("id").eq("is_active", true);
+      const ids = (act ?? []).map((a) => a.id).filter((id) => an.target_all || (an.target_ids ?? []).includes(id));
+      const open = "#duyuru=" + an.id;
+      results.push(await send(db, await subsOf("staff", ids), {
+        title: an.title || "Duyuru",
+        body: an.body.length > 300 ? an.body.slice(0, 297) + "…" : an.body,
+        url: "personel.html" + open, open, tag: "duyuru-" + an.id,
+      }));
+    }
   } else if (ev.type === "son_dakika_one" && ev.record_id) {
     // Son Dakika İzni: yöneticinin "Kullanıcılara Bildirim Gönder" düğmesi → görevlendirilen asistan
     const { data: row } = await db.from("app_settings").select("value").eq("key", "son_dakika").maybeSingle();

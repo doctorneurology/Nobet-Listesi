@@ -15,8 +15,8 @@
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-<script defer src="config.js?v=20261204a"></script>
-<script defer src="cloud-core.js?v=20261204a"></script>
+<script defer src="config.js?v=20261206a"></script>
+<script defer src="cloud-core.js?v=20261206a"></script>
 <style>
   :root { --primary:#0f172a; --accent:#3b82f6; --ok:#16a34a; --err:#dc2626; --bg:#f1f5f9; --border:#e2e8f0; --muted:#64748b; }
   * { box-sizing: border-box; }
@@ -38,6 +38,7 @@
   .btn { border:none; border-radius:9px; padding:11px 18px; font:inherit; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:8px; justify-content:center; font-size:.92rem; }
   .btn-primary { background:var(--primary); color:#fff; }
   .btn-primary:disabled { opacity:.55; cursor:default; }
+  .btn.req-off { opacity:.35; filter:grayscale(1); cursor:not-allowed; }
   .btn-light { background:#fff; color:var(--primary); border:1px solid #cbd5e1; }
   /* Bildirimler açıkken zil düğmesi yeşil (Admin Paneli'ndekiyle aynı) */
   #nfBtn.on { background:#ecfdf5; border-color:#86efac; color:#15803d; }
@@ -523,6 +524,19 @@ document.addEventListener('DOMContentLoaded', function () {
 
   function draftKey() { return DRAFT_PREFIX + (state.me ? state.me.id : '') + '_' + (state.period ? state.period.id : ''); }
 
+  // Yönetici istek almayı kapattıysa (genel ya da bu kişi için) Gönder düğmesi görünür ama basılamaz
+  state.reqAllowed = true;
+  async function applyReqPermission() {
+    try { var r = await client.rpc('my_request_permission'); if (!r.error && r.data) state.reqAllowed = r.data.allowed !== false; } catch (e) {}
+    var b = $('mSend'); if (!b) return;
+    b.disabled = !state.reqAllowed;
+    b.classList.toggle('req-off', !state.reqAllowed);
+    var n = $('mReqOff');
+    if (!state.reqAllowed) {
+      if (!n) { n = document.createElement('div'); n.id = 'mReqOff'; n.className = 'hint'; n.style.cssText = 'text-align:right;margin-top:6px;color:#64748b'; b.parentNode.parentNode.insertBefore(n, b.parentNode.nextSibling); }
+      n.innerHTML = '<i class="fas fa-lock"></i> İstek alımı şu anda kapalı. Yönetici açtığında gönderebilirsiniz.';
+    } else if (n) n.remove();
+  }
   async function loadPeriod() {
     var pr = await client.from('request_periods').select('*').order('start_date', { ascending: false });
     if (pr.error) { $('mPeriodBox').innerHTML = '<div class="msg err">' + C.esc(C.friendlyError(pr.error)) + '</div>'; return; }
@@ -557,6 +571,7 @@ document.addEventListener('DOMContentLoaded', function () {
       $('mEditor').classList.remove('hidden');
       renderCalendar();
       updateStatus();
+      await applyReqPermission();
     }
     // Diğer AÇIK dönemlerdeki mesajlar (salt okunur). Kapanan dönemlerin mesajları personel ekranında gösterilmez;
     // yönetici panelinde "Eski Dönem Mesajları" altında saklanmaya devam eder.
@@ -713,7 +728,7 @@ document.addEventListener('DOMContentLoaded', function () {
       if (/yetkiniz yok/.test(m)) m = 'Kaydedilemedi. Dönem kapatılmış veya hesabınız pasife alınmış olabilir. Yaptıklarınız bu sekmede saklanıyor.';
       setMsg('mMsg', m);
       loadPeriod().catch(function () {});
-    } finally { btn.disabled = false; }
+    } finally { btn.disabled = !state.reqAllowed; }
   });
 
   // ---------------- kod bildirimi: "#kod=1234&u=kullanici" ile açılınca şifre belirleme ekranı dolu gelir
@@ -750,21 +765,36 @@ document.addEventListener('DOMContentLoaded', function () {
     C.dialog({ title: 'Son Dakika İzni görevlendirmesi', message: msg, okText: 'Kapat', cancelText: null });
     return true;
   }
+  var lastAnn = { id: '', t: 0 };
+  function showAnnouncementFromHash(h) {
+    var m = /^#duyuru=([0-9a-f-]{36})$/i.exec(h || '');
+    if (!m) return false;
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+    if (lastAnn.id === m[1] && Date.now() - lastAnn.t < 60000) return true;
+    lastAnn = { id: m[1], t: Date.now() };
+    client.rpc('get_announcement', { p_id: m[1] }).then(function (r) {
+      var a = r && r.data;
+      if (!a) { C.dialog({ title: 'Duyuru', message: 'Duyuru açılamadı. Giriş yaptıktan sonra bildirime yeniden dokunun.', cancelText: null }); return; }
+      C.dialog({ title: a.title || 'Duyuru', message: a.body + '\n\n' + C.fmtDateTime(a.created_at), okText: 'Kapat', cancelText: null });
+    });
+    return true;
+  }
+  function handleOpenHash(h) { return showSonDakikaFromHash(h) || showAnnouncementFromHash(h); }
   if (navigator.serviceWorker) {
     navigator.serviceWorker.addEventListener('message', function (e) {
-      if (e.data && e.data.type === 'nav-hash') { if (!showSonDakikaFromHash(e.data.hash)) openCodeFromHash(e.data.hash); }
+      if (e.data && e.data.type === 'nav-hash') { if (!handleOpenHash(e.data.hash)) openCodeFromHash(e.data.hash); }
       // Uygulama açıkken gelen bildirim (iPhone bu durumda balon göstermez) sayfada gösterilir
       else if (e.data && e.data.type === 'push-msg' && document.visibilityState === 'visible' && (e.data.title || e.data.body))
         C.dialog({ title: e.data.title || 'Bildirim', message: e.data.body || '', cancelText: null });
     });
     try { navigator.serviceWorker.startMessages(); } catch (e) {} // bazı tarayıcılar iletileri bu çağrıya kadar bekletir
   }
-  window.addEventListener('hashchange', function () { if (!showSonDakikaFromHash(location.hash)) openCodeFromHash(location.hash); });
+  window.addEventListener('hashchange', function () { if (!handleOpenHash(location.hash)) openCodeFromHash(location.hash); });
 
   // ---------------- açılış
   (async function () {
     if (openCodeFromHash(location.hash)) return;
-    showSonDakikaFromHash(location.hash); // pencere üstte; sayfa arkada normal açılır
+    handleOpenHash(location.hash); // pencere üstte; sayfa arkada normal açılır
     try {
       var s = (await client.auth.getSession()).data.session;
       if (s) { await enter(); return; }

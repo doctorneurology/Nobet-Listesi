@@ -1522,6 +1522,113 @@
   });
   try { if (navigator.serviceWorker) navigator.serviceWorker.startMessages(); } catch (e) {}
 
+
+  // ------------------------------------------------------------------ Duyuru gönder
+  function openAnnounce() {
+    S.annSel = {}; S.annQ = ''; S.annAll = true;
+    ensureModal('ncAnnModal', '<div class="modal-content nc-modal-sm" style="max-width:600px">' +
+      '<div class="modal-header"><h2><i class="fas fa-bullhorn" style="color:#7c3aed"></i> Duyuru Gönder</h2><span class="close-modal" onclick="NobetCloud.close(\'ncAnnModal\')">&times;</span></div>' +
+      '<label class="nc-label">Başlık (isteğe bağlı)</label><input class="nc-input" id="ncAnnTitle" maxlength="120" placeholder="Duyuru">' +
+      '<label class="nc-label">Duyuru metni</label><textarea class="nc-input" id="ncAnnBody" maxlength="2000" rows="5" placeholder="Asistanlara iletmek istediğiniz duyuruyu yazın…" style="resize:vertical"></textarea>' +
+      '<div class="nc-hint" id="ncAnnCount" style="text-align:right">0 / 2000</div>' +
+      '<label class="nc-label">Kime</label><div class="nc-toolbar" style="margin:4px 0">' +
+      '<label class="nc-check" style="margin:0"><input type="radio" name="ncAnnTo" value="all" checked onchange="NobetCloud.annTo(true)"> Tüm asistanlar</label>' +
+      '<label class="nc-check" style="margin:0"><input type="radio" name="ncAnnTo" value="sel" onchange="NobetCloud.annTo(false)"> Seçtiğim asistanlar</label></div>' +
+      '<div id="ncAnnPick" style="display:none"><input class="nc-input" id="ncAnnSearch" placeholder="Ad yazarak arayın…" oninput="NobetCloud.annFilter(this.value)">' +
+      '<div class="nc-toolbar" style="margin:6px 0"><button class="btn btn-ghost nc-ghost" onclick="NobetCloud.annAll(true)"><i class="fas fa-check-double"></i> Tümünü seç</button>' +
+      '<button class="btn btn-ghost nc-ghost" onclick="NobetCloud.annAll(false)"><i class="fas fa-times"></i> Seçimi temizle</button></div><div id="ncAnnList" class="nc-genlist"></div></div>' +
+      '<p class="nc-hint">Duyuru, kişilerin bildirimleri açık telefonlarına bildirim olarak gider; dokununca tam metin açılır.</p>' +
+      '<div class="nc-row-end"><button class="btn btn-ghost nc-ghost" onclick="NobetCloud.close(\'ncAnnModal\')">Vazgeç</button><button class="btn btn-primary" id="ncAnnGo" onclick="NobetCloud.annSend()"><i class="fas fa-paper-plane"></i> Gönder</button></div></div>');
+    $('ncAnnBody').oninput = function () { $('ncAnnCount').textContent = this.value.length + ' / 2000'; };
+    renderAnnList(); show('ncAnnModal');
+    setTimeout(function () { var x = $('ncAnnBody'); if (x) x.focus(); }, 50);
+  }
+  function annVisible() { var q = lc(S.annQ || ''); return activeAssistants().filter(function (a) { return !q || lc(a.full_name).indexOf(q) >= 0; }); }
+  function renderAnnList() {
+    var el = $('ncAnnList'); if (!el) return;
+    var vis = annVisible();
+    el.innerHTML = vis.length ? vis.map(function (a) {
+      return '<label class="nc-genitem"><input type="checkbox" ' + (S.annSel[a.id] ? 'checked' : '') + ' onchange="NobetCloud.annPick(\'' + a.id + '\',this.checked)"><span class="nc-name">' + esc(a.full_name) + '</span></label>';
+    }).join('') : '<div class="nc-empty">Eşleşen asistan yok.</div>';
+    var n = Object.keys(S.annSel).filter(function (k) { return S.annSel[k]; }).length;
+    $('ncAnnGo').innerHTML = '<i class="fas fa-paper-plane"></i> Gönder' + (S.annAll ? ' (tümü)' : ' (' + n + ')');
+  }
+  function annSend() {
+    var body = $('ncAnnBody').value.trim(), title = $('ncAnnTitle').value.trim();
+    if (!body) { alertBox('Duyuru', 'Duyuru metnini yazın.'); return; }
+    var ids = Object.keys(S.annSel).filter(function (k) { return S.annSel[k]; });
+    if (!S.annAll && !ids.length) { alertBox('Duyuru', 'Duyurunun gideceği asistanları seçin.'); return; }
+    var who = S.annAll ? 'tüm aktif asistanlara' : ids.length + ' asistana';
+    confirmBox('Duyuru Gönderilsin mi?', 'Duyuru ' + who + ' bildirim olarak gönderilecek.\n\n' + (title ? title + '\n' : '') + body, async function () {
+      var btn = $('ncAnnGo'); if (btn) btn.disabled = true;
+      try {
+        var r = await C.callFunction('admin-accounts', { action: 'announce', title: title, body: body, all: !!S.annAll, assistant_ids: ids });
+        NobetCloud.close('ncAnnModal');
+        alertBox('Duyuru gönderildi', r.persons + ' kişiye gönderildi (' + r.delivered + ' cihaza ulaştı).' +
+          (r.no_device && r.no_device.length ? '\n\nBildirimleri kapalı olduğu için ulaşmayanlar (' + r.no_device.length + '): ' + r.no_device.join(', ') : ''));
+      } catch (e) { alertBox('Duyuru gönderilemedi', C.friendlyError(e)); }
+      finally { if (btn) btn.disabled = false; }
+    });
+  }
+
+  // ------------------------------------------------------------------ İstekleri Düzenle (istek alma açık/kapalı, kişi bazında)
+  async function loadReqSettings() {
+    var r = await C.getClient().from('app_settings').select('*').eq('key', 'request_settings').maybeSingle();
+    S.reqSet = r.error ? { error: C.friendlyError(r.error) } : { row: r.data, value: (r.data && r.data.value) || { enabled: true, blocked: [] } };
+    renderReqSettings();
+  }
+  async function saveReqSettings(value) {
+    var c = C.getClient(), row = S.reqSet && S.reqSet.row;
+    var r = row ? await c.from('app_settings').update({ value: value }).eq('key', 'request_settings').eq('version', row.version).select()
+                : await c.from('app_settings').insert({ key: 'request_settings', value: value }).select();
+    if (r.error || !r.data || !r.data.length) { alertBox('Kaydedilemedi', r.error ? C.friendlyError(r.error) : 'Ayar başka bir oturumda değişti; güncel hâli yüklendi.'); return loadReqSettings(); }
+    S.reqSet = { row: r.data[0], value: r.data[0].value };
+    renderReqSettings();
+    toast('İstek ayarı kaydedildi', 'ok');
+  }
+  function openReqSettings() {
+    S.reqQ = '';
+    ensureModal('ncReqSetModal', '<div class="modal-content nc-modal-sm" style="max-width:600px">' +
+      '<div class="modal-header"><h2><i class="fas fa-sliders-h" style="color:var(--primary)"></i> İstekleri Düzenle</h2><span class="close-modal" onclick="NobetCloud.close(\'ncReqSetModal\')">&times;</span></div>' +
+      '<div id="ncReqSetBody"><div class="nc-empty"><i class="fas fa-spinner fa-spin"></i> Yükleniyor…</div></div></div>');
+    $('ncReqSetModal').style.zIndex = 4000; // istekler penceresinin üstünde açılsın
+    show('ncReqSetModal');
+    loadReqSettings();
+  }
+  function renderReqSettings() {
+    var box = $('ncReqSetBody'); if (!box) return;
+    var st = S.reqSet; if (!st) return;
+    if (st.error) { box.innerHTML = '<div class="nc-warn">' + esc(st.error) + '</div>'; return; }
+    var v = st.value || {}, on = v.enabled !== false, blocked = Array.isArray(v.blocked) ? v.blocked : [];
+    var act = activeAssistants(), q = lc(S.reqQ || '');
+    var vis = act.filter(function (a) { return !q || lc(a.full_name).indexOf(q) >= 0; });
+    var nOpen = act.filter(function (a) { return blocked.indexOf(a.id) < 0; }).length;
+    var h = '<label class="nc-switch-row"><span><b>Kullanıcılardan istek al</b><br><small>' + (on ? 'Açık: personel sayfasındaki istek düğmesi kullanılabilir.' : 'Kapalı: personel sayfasındaki istek düğmesi görünür ama basılamaz.') + '</small></span>' +
+      '<input type="checkbox" class="nc-switch" ' + (on ? 'checked' : '') + ' onchange="NobetCloud.reqSetGlobal(this.checked)"></label>';
+    h += '<h3 class="nc-h3">Kişilere göre istek alma <span class="nc-count">' + nOpen + ' / ' + act.length + '</span></h3>' +
+      (on ? '' : '<p class="nc-hint"><i class="fas fa-info-circle"></i> Genel istek alma kapalıyken kimseden istek alınmaz; buradaki seçimler açıldığında geçerli olur.</p>') +
+      '<input class="nc-input" placeholder="Ad yazarak arayın…" value="' + esc(S.reqQ || '') + '" oninput="NobetCloud.reqSetFilter(this.value)" id="ncReqSetSearch">' +
+      '<div class="nc-toolbar" style="margin:6px 0"><button class="btn btn-ghost nc-ghost" onclick="NobetCloud.reqSetAll(true)"><i class="fas fa-toggle-on"></i> Tümünü aç</button>' +
+      '<button class="btn btn-ghost nc-ghost" onclick="NobetCloud.reqSetAll(false)"><i class="fas fa-toggle-off"></i> Tümünü kapat</button></div>' +
+      '<div class="nc-genlist">' + (vis.length ? vis.map(function (a) {
+        var ok = blocked.indexOf(a.id) < 0;
+        return '<label class="nc-genitem" style="justify-content:space-between"><span class="nc-name">' + esc(a.full_name) + '</span><span class="nc-badge ' + (ok ? 'green' : 'gray') + '">' + (ok ? 'İstek alınır' : 'İstek alınmaz') + '</span>' +
+          '<input type="checkbox" class="nc-switch" ' + (ok ? 'checked' : '') + ' onchange="NobetCloud.reqSetPerson(\'' + a.id + '\',this.checked)"></label>';
+      }).join('') : '<div class="nc-empty">Eşleşen asistan yok.</div>') + '</div>';
+    box.innerHTML = h;
+    var sInp = $('ncReqSetSearch'); if (sInp && S.reqQ) { sInp.focus(); sInp.setSelectionRange(S.reqQ.length, S.reqQ.length); }
+  }
+  function reqSetValue() { var v = (S.reqSet && S.reqSet.value) || {}; return { enabled: v.enabled !== false, blocked: Array.isArray(v.blocked) ? v.blocked.slice() : [] }; }
+  function reqSetGlobal(on) { var v = reqSetValue(); v.enabled = !!on; saveReqSettings(v); }
+  function reqSetPerson(id, on) { var v = reqSetValue(); v.blocked = v.blocked.filter(function (x) { return x !== id; }); if (!on) v.blocked.push(id); saveReqSettings(v); }
+  function reqSetAll(on) {
+    var v = reqSetValue(), act = activeAssistants().map(function (a) { return a.id; });
+    confirmBox(on ? 'Tümünden İstek Al' : 'Kimseden İstek Alma', on ? 'Tüm asistanlardan istek alınacak şekilde ayarlansın mı?' : 'Hiçbir asistandan istek alınmayacak şekilde ayarlansın mı?', function () {
+      v.blocked = on ? v.blocked.filter(function (x) { return act.indexOf(x) < 0; }) : act.slice();
+      saveReqSettings(v);
+    });
+  }
+
   // ---- Asistanlar
   function accountBadge(a) {
     if (!a.is_active) return '<span class="nc-badge gray">Pasif</span>';
@@ -1553,6 +1660,7 @@
     var alertN = codeAlertCount();
     var h = '<div class="nc-toolbar"><button class="btn nc-red" onclick="NobetCloud.openMessagesPanel()"><i class="fas fa-envelope-open-text"></i> Asistanlardan Gelen İstekler</button>' +
       '<button class="btn" style="background:#0d9488;color:#fff" onclick="window.SonDakika && SonDakika.open()"><i class="fas fa-user-clock"></i> Son Dakika İzni</button>' +
+      '<button class="btn" style="background:#7c3aed;color:#fff" onclick="NobetCloud.openAnnounce()"><i class="fas fa-bullhorn"></i> Duyuru Gönder</button>' +
       '<button class="btn ' + (alertN ? 'nc-red' : 'nc-gray') + '" onclick="NobetCloud.toggleCodes()" title="' + (alertN ? 'Yeni kod talebi var' : 'Kod işlemleri') + '"><i class="fas ' + (S.showCodeBtns ? 'fa-chevron-up' : 'fa-id-card') + '"></i> Kod' + (alertN ? ' <span class="nc-count" style="background:#fff;color:#b91c1c">' + alertN + '</span>' : '') + '</button>' +
       '<span id="ncPeriodQuick">' + periodQuickHtml() + '</span></div>';
     if (S.showCodeBtns) {
@@ -2382,6 +2490,7 @@
         return '<option value="' + x.id + '"' + (x.id === M.periodId ? ' selected' : '') + '>' + esc(x.title) + ' • Açık</option>';
       }).join('') + '</select>' : '') +
       '<button class="btn btn-success" onclick="NobetCloud.newPeriod()"><i class="fas fa-plus"></i> Yeni Dönem Aç</button>' +
+      '<button class="btn btn-dark" onclick="NobetCloud.openReqSettings()"><i class="fas fa-sliders-h"></i> İstekleri Düzenle</button>' +
       (p ? '<button class="btn nc-yellow" onclick="NobetCloud.toggleMsgList()"><i class="fas ' + (M.showList ? 'fa-chevron-up' : 'fa-chevron-down') + '"></i> ' + (M.showList ? 'Mesajları Gizle' : 'Mesajları Göster') + ' (' + sent.length + '/' + (sent.length + notSent.length) + ')</button>' : '') +
       '</div>';
     if (!p) { $('ncMsgBody').innerHTML = h + '<div class="nc-empty">Personelin istek gönderebilmesi için "Yeni Dönem Aç" ile bir nöbet dönemi oluşturun.</div>'; return; }
@@ -3028,6 +3137,11 @@
       '.nc-arch-tip{display:none;position:fixed;width:min(360px,82vw);background:#0f172a;color:#f8fafc;border-radius:10px;padding:12px 32px 12px 14px;font-size:.84rem;line-height:1.5;z-index:60;box-shadow:0 10px 25px rgba(0,0,0,.25);text-align:left}',
       '.nc-arch-tip.open{display:block}@media (hover:hover){.nc-arch-info:hover .nc-arch-tip{display:block}.nc-arch-tipx{display:none}}',
       '.nc-arch-tipx{position:absolute;top:4px;right:8px;border:none;background:none;color:#cbd5e1;font-size:1.3rem;cursor:pointer;line-height:1}',
+      '.nc-switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;background:#f8fafc;cursor:pointer}',
+      '.nc-switch-row small{color:#64748b;font-weight:400}',
+      '.nc-switch{appearance:none;-webkit-appearance:none;width:46px;height:26px;border-radius:13px;background:#cbd5e1;position:relative;cursor:pointer;flex:none;transition:background .2s}',
+      '.nc-switch::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:left .2s}',
+      '.nc-switch:checked{background:#16a34a}.nc-switch:checked::after{left:23px}',
       '.nc-genlist{max-height:50vh;overflow:auto;border:1px solid #e2e8f0;border-radius:10px}.nc-genitem{display:flex;align-items:center;gap:10px;padding:9px 10px;border-bottom:1px solid #f1f5f9;cursor:pointer}',
       '.nc-genitem:hover{background:#f8fafc}.nc-genitem input{width:18px;height:18px;flex:none}.nc-genitem .nc-name{flex:1}',
       '@media (max-width:760px){.nc-toolbar .btn{flex:1 1 auto;justify-content:center}.nc-sen-row{padding:6px;gap:6px}.nc-sen-chip{padding:7px 10px;font-size:.88rem}.nc-sen-eq{font-size:1.5rem;margin-left:14px}}',
@@ -3129,6 +3243,13 @@
     senRow: senRow, senMerge: senMerge,
     senSplit: function (i) { var o = seniorityState().order; if (o[i]) senSplit(o[i]); },
     adm: adm,
+    openAnnounce: openAnnounce, annSend: annSend,
+    annTo: function (all) { S.annAll = !!all; var pk = $('ncAnnPick'); if (pk) pk.style.display = all ? 'none' : 'block'; renderAnnList(); },
+    annFilter: function (v) { S.annQ = v; renderAnnList(); },
+    annPick: function (id, on) { if (on) S.annSel[id] = true; else delete S.annSel[id]; renderAnnList(); },
+    annAll: function (on) { if (on) annVisible().forEach(function (a) { S.annSel[a.id] = true; }); else S.annSel = {}; renderAnnList(); },
+    openReqSettings: openReqSettings, reqSetGlobal: reqSetGlobal, reqSetPerson: reqSetPerson, reqSetAll: reqSetAll,
+    reqSetFilter: function (v) { S.reqQ = v; renderReqSettings(); },
     archOpen: archOpen, archDelete: archDelete, archUpload: archUpload, archUploadOpen: archUploadOpen, archInfo: archInfo, archTipPlace: archTipPlace,
     archYear: function (y) { S.archYear = y; renderPanel(); },
     archSel: function (id, on) { S.archSel = S.archSel || {}; if (on) S.archSel[id] = true; else delete S.archSel[id]; renderPanel(); },

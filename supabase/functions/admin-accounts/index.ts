@@ -239,6 +239,27 @@ async function adminSettings(svc: Admin, actor: string | null, action: string, b
   throw new HttpError(400, "Bilinmeyen işlem.");
 }
 
+// Yönetici duyurusu: tüm veya seçilen aktif asistanların bildirim açık (çıkış yapılmamış) cihazlarına
+async function announce(svc: Admin, actor: string | null, body: Record<string, any>) {
+  const text = String(body.body ?? "").trim(), title = String(body.title ?? "").trim().slice(0, 120);
+  if (!text) throw new HttpError(400, "Duyuru metni boş olamaz.");
+  if (text.length > 2000) throw new HttpError(400, "Duyuru en çok 2000 karakter olabilir.");
+  const all = body.all === true;
+  const { data: act } = await svc.from("assistants").select("id, full_name").eq("is_active", true);
+  const ids: string[] = Array.isArray(body.assistant_ids) ? body.assistant_ids.map(String) : [];
+  const targets = (act ?? []).filter((a) => all || ids.includes(a.id));
+  if (!targets.length) throw new HttpError(400, "Duyurunun gideceği asistanı seçin.");
+  const { data: row, error } = await svc.from("announcements").insert({ title: title || null, body: text, target_all: all, target_ids: all ? [] : targets.map((a) => a.id) }).select("id").single();
+  if (error || !row) throw new HttpError(500, "Duyuru kaydedilemedi.");
+  const pr = await notifyPush({ type: "announce", announcement_id: row.id });
+  const delivered = (pr?.results ?? []).reduce((n: number, r: any) => n + (r?.ok ?? 0), 0);
+  await svc.from("announcements").update({ delivered }).eq("id", row.id);
+  const { data: subs } = await svc.from("push_subscriptions").select("assistant_id").eq("role", "staff").is("signed_out_at", null).in("assistant_id", targets.map((a) => a.id));
+  const withDev = new Set((subs ?? []).map((x) => x.assistant_id));
+  await audit(svc, actor, "announce", null, { announcement_id: row.id, persons: targets.length, delivered });
+  return { ok: true, id: row.id, persons: targets.length, delivered, no_device: targets.filter((a) => !withDev.has(a.id)).map((a) => a.full_name) };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders(req) });
   if (req.method !== "POST") return json(req, { error: "Yalnızca POST" }, 405);
@@ -285,6 +306,7 @@ Deno.serve(async (req) => {
 
       case "issue_request_code": return json(req, await issueRequestCode(svc, actor, body.request_id));
       case "list_request_codes": return json(req, await listRequestCodes(svc));
+      case "announce": return json(req, await announce(svc, actor, body));
       case "admin_status": case "admin_set_username": case "admin_remove_username": case "admin_set_password":
       case "admin_remove_password": case "admin_set_lock":
         return json(req, await adminSettings(svc, actor, action, body));
