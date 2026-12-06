@@ -316,4 +316,30 @@
     setToken: setToken, diagnose: diagnose, staffAuthPassword: staffAuthPassword,
     marksText: marksText, MARK_LABELS: MARK_LABELS, TR_MONTHS: TR_MONTHS
   };
+
+  // ---- Uygulama güncellemesi (özellikle ana ekran uygulaması: eski sayfa açık/önbellekte kalmasın)
+  // Servis çalışanı sayfa açılışlarında güncel sayfayı getirir; sayfa öne geldiğinde sunucudaki sürüm farklıysa yenilenir.
+  try { if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) {}
+  (function () {
+    var tag = document.querySelector('script[src*="cloud-core.js?v="]');
+    var mine = tag ? (tag.getAttribute('src').match(/v=([^&"]+)/) || [])[1] : null;
+    if (!mine) return;
+    var last = 0;
+    function busy() {
+      var a = document.activeElement;
+      return (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || document.querySelector('.ncd-back');
+    }
+    async function check() {
+      if (Date.now() - last < 60000) return; last = Date.now();
+      try {
+        var page = location.pathname.split('/').pop() || 'index.html';
+        var t = await (await fetch(page + '?sv=' + Date.now(), { cache: 'no-store' })).text();
+        var m = t.match(/cloud-core\.js\?v=([^"&']+)/);
+        if (m && m[1] !== mine && !busy()) location.replace(location.pathname + '?u=' + m[1] + location.hash);
+      } catch (e) { /* çevrimdışı: sonra yeniden denenir */ }
+    }
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') check(); });
+    window.addEventListener('pageshow', function (e) { if (e.persisted) check(); });
+    setTimeout(check, 4000);
+  })();
 })();

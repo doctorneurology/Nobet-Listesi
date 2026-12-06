@@ -2,6 +2,13 @@
 self.addEventListener('install', function () { self.skipWaiting(); });
 self.addEventListener('activate', function (e) { e.waitUntil(self.clients.claim()); });
 
+// Sayfa açılışlarında her zaman sunucudaki güncel sayfa getirilir (tarayıcı önbelleğindeki eski sürüm değil).
+// İnternet yoksa normal yükleme denenir. Diğer dosyalara (script, resim) dokunulmaz.
+self.addEventListener('fetch', function (e) {
+  if (e.request.mode !== 'navigate' || e.request.method !== 'GET') return;
+  e.respondWith(fetch(e.request, { cache: 'no-store' }).catch(function () { return fetch(e.request); }));
+});
+
 self.addEventListener('push', function (e) {
   var d = {};
   try { d = e.data ? e.data.json() : {}; } catch (err) { d = { body: e.data ? e.data.text() : '' }; }
