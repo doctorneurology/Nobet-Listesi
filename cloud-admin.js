@@ -1531,7 +1531,7 @@
     ensureModal('ncAnnModal', '<div class="modal-content nc-modal-sm" style="max-width:600px">' +
       '<div class="modal-header"><h2><i class="fas fa-bullhorn" style="color:#7c3aed"></i> Duyuru Gönder</h2><span class="close-modal" onclick="NobetCloud.close(\'ncAnnModal\')">&times;</span></div>' +
       '<label class="nc-label">Başlık (isteğe bağlı)</label><input class="nc-input" id="ncAnnTitle" maxlength="120" placeholder="Duyuru">' +
-      '<label class="nc-label">Duyuru metni</label><textarea class="nc-input" id="ncAnnBody" maxlength="2000" rows="5" placeholder="Asistanlara iletmek istediğiniz duyuruyu yazın…" style="resize:vertical"></textarea>' +
+      '<label class="nc-label">Duyuru metni</label><textarea class="nc-input" id="ncAnnBody" maxlength="2000" rows="5" placeholder="Asistanlara iletmek istediğiniz duyuruyu yazın…" style="resize:vertical;font:inherit"></textarea>' +
       '<div class="nc-hint" id="ncAnnCount" style="text-align:right">0 / 2000</div>' +
       '<label class="nc-label">Kime</label><div class="nc-toolbar" style="margin:4px 0">' +
       '<label class="nc-check" style="margin:0"><input type="radio" name="ncAnnTo" value="all" checked onchange="NobetCloud.annTo(true)"> Tüm asistanlar</label>' +
@@ -1654,7 +1654,7 @@
     if (S.ideas.error) return '<div class="nc-warn">' + esc(S.ideas.error) + '</div>';
     var items = S.ideas.items, nSel = items.filter(function (x) { return S.ideaSel[x.id]; }).length;
     var h = '<div class="nc-subbox" style="margin-bottom:10px"><label class="nc-label" style="margin-top:0" for="ncIdeaNew">Yeni fikir</label>' +
-      '<textarea class="nc-input" id="ncIdeaNew" rows="3" maxlength="4000" placeholder="Aklınıza gelen geliştirme fikrini yazın…" style="resize:vertical"></textarea>' +
+      '<textarea class="nc-input" id="ncIdeaNew" rows="3" maxlength="4000" placeholder="Aklınıza gelen geliştirme fikrini yazın…" style="resize:vertical;font:inherit"></textarea>' +
       '<div class="nc-row-end" style="margin-top:6px"><button class="btn btn-success" onclick="NobetCloud.ideaAdd()"><i class="fas fa-plus"></i> Ekle</button></div></div>';
     if (!items.length) return h + '<div class="nc-empty">Henüz not yok.</div>';
     h += '<div class="nc-toolbar"><label class="nc-check" style="margin:0"><input type="checkbox" ' + (nSel && nSel === items.length ? 'checked' : '') + ' onchange="NobetCloud.ideaSelAll(this.checked)"> Tümünü seç</label>' +
