@@ -15,8 +15,8 @@
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-<script defer src="config.js?v=20261206a"></script>
-<script defer src="cloud-core.js?v=20261206a"></script>
+<script defer src="config.js?v=20261207c"></script>
+<script defer src="cloud-core.js?v=20261207c"></script>
 <style>
   :root { --primary:#0f172a; --accent:#3b82f6; --ok:#16a34a; --err:#dc2626; --bg:#f1f5f9; --border:#e2e8f0; --muted:#64748b; }
   * { box-sizing: border-box; }
@@ -38,7 +38,7 @@
   .btn { border:none; border-radius:9px; padding:11px 18px; font:inherit; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:8px; justify-content:center; font-size:.92rem; }
   .btn-primary { background:var(--primary); color:#fff; }
   .btn-primary:disabled { opacity:.55; cursor:default; }
-  .btn.req-off { opacity:.35; filter:grayscale(1); cursor:not-allowed; }
+  .tool.req-off, .tool:disabled { opacity:.35; filter:grayscale(1); cursor:not-allowed; box-shadow:none; border-color:transparent; }
   .btn-light { background:#fff; color:var(--primary); border:1px solid #cbd5e1; }
   /* Bildirimler açıkken zil düğmesi yeşil (Admin Paneli'ndekiyle aynı) */
   #nfBtn.on { background:#ecfdf5; border-color:#86efac; color:#15803d; }
@@ -524,17 +524,23 @@ document.addEventListener('DOMContentLoaded', function () {
 
   function draftKey() { return DRAFT_PREFIX + (state.me ? state.me.id : '') + '_' + (state.period ? state.period.id : ''); }
 
-  // Yönetici istek almayı kapattıysa (genel ya da bu kişi için) Gönder düğmesi görünür ama basılamaz
+  // Yönetici "istenen gün" alımını kapattıysa (genel ya da bu kişi için) "İstenen" aracı görünür ama basılamaz.
+  // İstenmeyen gün, izinli gün ve mesaj her durumda gönderilebilir.
   state.reqAllowed = true;
   async function applyReqPermission() {
     try { var r = await client.rpc('my_request_permission'); if (!r.error && r.data) state.reqAllowed = r.data.allowed !== false; } catch (e) {}
-    var b = $('mSend'); if (!b) return;
-    b.disabled = !state.reqAllowed;
-    b.classList.toggle('req-off', !state.reqAllowed);
+    var tw = document.querySelector('#calTools .t-wanted'); if (!tw) return;
+    tw.disabled = !state.reqAllowed;
+    tw.classList.toggle('req-off', !state.reqAllowed);
+    tw.title = state.reqAllowed ? '' : 'İstenen gün alımı şu anda kapalı';
+    if (!state.reqAllowed && state.tool === 'wanted') { // varsayılan araç İstenmeyen olur
+      state.tool = 'unwanted';
+      document.querySelectorAll('#calTools .tool').forEach(function (x) { x.classList.toggle('active', x.getAttribute('data-tool') === 'unwanted'); });
+    }
     var n = $('mReqOff');
     if (!state.reqAllowed) {
-      if (!n) { n = document.createElement('div'); n.id = 'mReqOff'; n.className = 'hint'; n.style.cssText = 'text-align:right;margin-top:6px;color:#64748b'; b.parentNode.parentNode.insertBefore(n, b.parentNode.nextSibling); }
-      n.innerHTML = '<i class="fas fa-lock"></i> İstek alımı şu anda kapalı. Yönetici açtığında gönderebilirsiniz.';
+      if (!n) { n = document.createElement('div'); n.id = 'mReqOff'; n.className = 'hint'; n.style.cssText = 'margin:6px 0 0;color:#64748b'; $('calTools').parentNode.insertBefore(n, $('calTools').nextSibling); }
+      n.innerHTML = '<i class="fas fa-lock"></i> İstenen gün alımı şu anda kapalı. İstenmeyen gün, izin ve mesaj gönderebilirsiniz.';
     } else if (n) n.remove();
   }
   async function loadPeriod() {
@@ -658,6 +664,7 @@ document.addEventListener('DOMContentLoaded', function () {
     var v = state.tool === 'eraser' ? null : state.tool;
     if (toggle && v && state.marks[k] === v) v = null; // aynı renge tekrar dokunmak işareti kaldırır
     if ((state.marks[k] || null) === v) return;
+    if (v === 'wanted' && !state.reqAllowed) return; // istenen gün alımı kapalı
     if (v === 'wanted' && wantedNear(k)) { rejectDay(); return; }
     if (v) state.marks[k] = v; else delete state.marks[k];
     // Takvime işaret konunca kutudaki "İstek yok." yazısı kendiliğinden kalkar
@@ -711,6 +718,10 @@ document.addEventListener('DOMContentLoaded', function () {
     if (!body.trim() && !Object.keys(state.marks).length) { body = NO_REQUEST; $('mText').value = body; updateStatus(); }
     // Sonradan istek yapıldıysa eski "İstek yok." yazısı gönderilmez
     else if (body.trim() === NO_REQUEST && Object.keys(state.marks).length) { body = ''; $('mText').value = ''; updateStatus(); }
+    // İstenen gün alımı kapalıyken istenen işaretler gönderilmez (istenmeyen, izin ve mesaj gider)
+    var dropped = 0;
+    if (!state.reqAllowed) Object.keys(state.marks).forEach(function (d) { if (state.marks[d] === 'wanted') { delete state.marks[d]; dropped++; } });
+    if (dropped) { refreshDayClasses(); saveDraft(); if (!body.trim() && !Object.keys(state.marks).length) { body = NO_REQUEST; $('mText').value = body; } updateStatus(); }
     var btn = $('mSend'); btn.disabled = true;
     try {
       var payload = { body: body, marks: state.marks };
@@ -728,7 +739,8 @@ document.addEventListener('DOMContentLoaded', function () {
       if (/yetkiniz yok/.test(m)) m = 'Kaydedilemedi. Dönem kapatılmış veya hesabınız pasife alınmış olabilir. Yaptıklarınız bu sekmede saklanıyor.';
       setMsg('mMsg', m);
       loadPeriod().catch(function () {});
-    } finally { btn.disabled = !state.reqAllowed; }
+      if (dropped) setMsg('mMsg', 'İstekleriniz kaydedildi. İstenen gün alımı kapalı olduğu için ' + dropped + ' istenen gün gönderilmedi.', true);
+    } finally { btn.disabled = false; }
   });
 
   // ---------------- kod bildirimi: "#kod=1234&u=kullanici" ile açılınca şifre belirleme ekranı dolu gelir

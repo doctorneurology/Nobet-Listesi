@@ -1573,7 +1573,7 @@
     });
   }
 
-  // ------------------------------------------------------------------ İstekleri Düzenle (istek alma açık/kapalı, kişi bazında)
+  // ------------------------------------------------------------------ İstekleri Düzenle (istenen gün alma açık/kapalı, kişi bazında)
   async function loadReqSettings() {
     var r = await C.getClient().from('app_settings').select('*').eq('key', 'request_settings').maybeSingle();
     S.reqSet = r.error ? { error: C.friendlyError(r.error) } : { row: r.data, value: (r.data && r.data.value) || { enabled: true, blocked: [] } };
@@ -1605,16 +1605,14 @@
     var act = activeAssistants(), q = lc(S.reqQ || '');
     var vis = act.filter(function (a) { return !q || lc(a.full_name).indexOf(q) >= 0; });
     var nOpen = act.filter(function (a) { return blocked.indexOf(a.id) < 0; }).length;
-    var h = '<label class="nc-switch-row"><span><b>Kullanıcılardan istek al</b><br><small>' + (on ? 'Açık: personel sayfasındaki istek düğmesi kullanılabilir.' : 'Kapalı: personel sayfasındaki istek düğmesi görünür ama basılamaz.') + '</small></span>' +
+    var h = '<label class="nc-switch-row"><span><b>Kullanıcılardan istenen gün al</b><br><small>' + (on ? 'Açık: personel takvimde istenen gün işaretleyip gönderebilir.' : 'Kapalı: personel sayfasındaki "İstenen" düğmesi görünür ama silik ve basılamaz. İstenmeyen gün, izin ve mesaj gönderilebilir.') + '</small></span>' +
       '<input type="checkbox" class="nc-switch" ' + (on ? 'checked' : '') + ' onchange="NobetCloud.reqSetGlobal(this.checked)"></label>';
-    h += '<h3 class="nc-h3">Kişilere göre istek alma <span class="nc-count">' + nOpen + ' / ' + act.length + '</span></h3>' +
-      (on ? '' : '<p class="nc-hint"><i class="fas fa-info-circle"></i> Genel istek alma kapalıyken kimseden istek alınmaz; buradaki seçimler açıldığında geçerli olur.</p>') +
-      '<input class="nc-input" placeholder="Ad yazarak arayın…" value="' + esc(S.reqQ || '') + '" oninput="NobetCloud.reqSetFilter(this.value)" id="ncReqSetSearch">' +
-      '<div class="nc-toolbar" style="margin:6px 0"><button class="btn btn-ghost nc-ghost" onclick="NobetCloud.reqSetAll(true)"><i class="fas fa-toggle-on"></i> Tümünü aç</button>' +
-      '<button class="btn btn-ghost nc-ghost" onclick="NobetCloud.reqSetAll(false)"><i class="fas fa-toggle-off"></i> Tümünü kapat</button></div>' +
+    h += '<h3 class="nc-h3">Kişilere göre istenen gün alma <span class="nc-count">' + nOpen + ' / ' + act.length + '</span></h3>' +
+      (on ? '' : '<p class="nc-hint"><i class="fas fa-info-circle"></i> Genel anahtar kapalıyken kimseden istenen gün alınmaz; buradaki seçimler açıldığında geçerli olur.</p>') +
+      '<input class="nc-input" placeholder="Ad yazarak arayın…" value="' + esc(S.reqQ || '') + '" oninput="NobetCloud.reqSetFilter(this.value)" id="ncReqSetSearch" style="margin-bottom:6px">' +
       '<div class="nc-genlist">' + (vis.length ? vis.map(function (a) {
         var ok = blocked.indexOf(a.id) < 0;
-        return '<label class="nc-genitem" style="justify-content:space-between"><span class="nc-name">' + esc(a.full_name) + '</span><span class="nc-badge ' + (ok ? 'green' : 'gray') + '">' + (ok ? 'İstek alınır' : 'İstek alınmaz') + '</span>' +
+        return '<label class="nc-genitem" style="justify-content:space-between"><span class="nc-name">' + esc(a.full_name) + '</span><span class="nc-badge ' + (ok ? 'green' : 'gray') + '">' + (ok ? 'İstenen gün alınır' : 'İstenen gün alınmaz') + '</span>' +
           '<input type="checkbox" class="nc-switch" ' + (ok ? 'checked' : '') + ' onchange="NobetCloud.reqSetPerson(\'' + a.id + '\',this.checked)"></label>';
       }).join('') : '<div class="nc-empty">Eşleşen asistan yok.</div>') + '</div>';
     box.innerHTML = h;
@@ -1623,13 +1621,7 @@
   function reqSetValue() { var v = (S.reqSet && S.reqSet.value) || {}; return { enabled: v.enabled !== false, blocked: Array.isArray(v.blocked) ? v.blocked.slice() : [] }; }
   function reqSetGlobal(on) { var v = reqSetValue(); v.enabled = !!on; saveReqSettings(v); }
   function reqSetPerson(id, on) { var v = reqSetValue(); v.blocked = v.blocked.filter(function (x) { return x !== id; }); if (!on) v.blocked.push(id); saveReqSettings(v); }
-  function reqSetAll(on) {
-    var v = reqSetValue(), act = activeAssistants().map(function (a) { return a.id; });
-    confirmBox(on ? 'Tümünden İstek Al' : 'Kimseden İstek Alma', on ? 'Tüm asistanlardan istek alınacak şekilde ayarlansın mı?' : 'Hiçbir asistandan istek alınmayacak şekilde ayarlansın mı?', function () {
-      v.blocked = on ? v.blocked.filter(function (x) { return act.indexOf(x) < 0; }) : act.slice();
-      saveReqSettings(v);
-    });
-  }
+
 
 
   // ------------------------------------------------------------------ Geliştirme Fikirleri (yalnızca not defteri)
@@ -3321,7 +3313,7 @@
     annFilter: function (v) { S.annQ = v; renderAnnList(); },
     annPick: function (id, on) { if (on) S.annSel[id] = true; else delete S.annSel[id]; renderAnnList(); },
     annAll: function (on) { if (on) annVisible().forEach(function (a) { S.annSel[a.id] = true; }); else S.annSel = {}; renderAnnList(); },
-    openReqSettings: openReqSettings, reqSetGlobal: reqSetGlobal, reqSetPerson: reqSetPerson, reqSetAll: reqSetAll,
+    openReqSettings: openReqSettings, reqSetGlobal: reqSetGlobal, reqSetPerson: reqSetPerson,
     reqSetFilter: function (v) { S.reqQ = v; renderReqSettings(); },
     archOpen: archOpen, archDelete: archDelete, archUpload: archUpload, archUploadOpen: archUploadOpen, archInfo: archInfo, archTipPlace: archTipPlace,
     archYear: function (y) { S.archYear = y; renderPanel(); },
