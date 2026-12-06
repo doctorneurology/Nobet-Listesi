@@ -1601,26 +1601,39 @@
     var box = $('ncReqSetBody'); if (!box) return;
     var st = S.reqSet; if (!st) return;
     if (st.error) { box.innerHTML = '<div class="nc-warn">' + esc(st.error) + '</div>'; return; }
-    var v = st.value || {}, on = v.enabled !== false, blocked = Array.isArray(v.blocked) ? v.blocked : [];
+    // Genel açıkken herkes açık, 'blocked' kapalı; genel kapalıyken herkes kapalı, 'allowed' açık
+    var v = reqSetValue(), on = v.enabled;
+    var isOn = function (id) { return on ? v.blocked.indexOf(id) < 0 : v.allowed.indexOf(id) >= 0; };
     var act = activeAssistants(), q = lc(S.reqQ || '');
     var vis = act.filter(function (a) { return !q || lc(a.full_name).indexOf(q) >= 0; });
-    var nOpen = act.filter(function (a) { return blocked.indexOf(a.id) < 0; }).length;
+    var nOpen = act.filter(function (a) { return isOn(a.id); }).length;
     var h = '<label class="nc-switch-row"><span><b>Kullanıcılardan istenen gün al</b><br><small>' + (on ? 'Açık: personel takvimde istenen gün işaretleyip gönderebilir.' : 'Kapalı: personel sayfasındaki "İstenen" düğmesi görünür ama silik ve basılamaz. İstenmeyen gün, izin ve mesaj gönderilebilir.') + '</small></span>' +
       '<input type="checkbox" class="nc-switch" ' + (on ? 'checked' : '') + ' onchange="NobetCloud.reqSetGlobal(this.checked)"></label>';
     h += '<h3 class="nc-h3">Kişilere göre istenen gün alma <span class="nc-count">' + nOpen + ' / ' + act.length + '</span></h3>' +
-      (on ? '' : '<p class="nc-hint"><i class="fas fa-info-circle"></i> Genel anahtar kapalıyken kimseden istenen gün alınmaz; buradaki seçimler açıldığında geçerli olur.</p>') +
+      '<p class="nc-hint"><i class="fas fa-info-circle"></i> ' + (on ? 'Genel anahtar açık: herkesten istenen gün alınır; istediğiniz kişiyi kapatabilirsiniz.' : 'Genel anahtar kapalı: kimseden istenen gün alınmaz; istediğiniz kişiyi açabilirsiniz.') + '</p>' +
       '<input class="nc-input" placeholder="Ad yazarak arayın…" value="' + esc(S.reqQ || '') + '" oninput="NobetCloud.reqSetFilter(this.value)" id="ncReqSetSearch" style="margin-bottom:6px">' +
       '<div class="nc-genlist">' + (vis.length ? vis.map(function (a) {
-        var ok = blocked.indexOf(a.id) < 0;
-        return '<label class="nc-genitem" style="justify-content:space-between"><span class="nc-name">' + esc(a.full_name) + '</span><span class="nc-badge ' + (ok ? 'green' : 'gray') + '">' + (ok ? 'İstenen gün alınır' : 'İstenen gün alınmaz') + '</span>' +
+        var ok = isOn(a.id);
+        return '<label class="nc-genitem nc-req"><span class="nc-name">' + esc(a.full_name) + '</span><span class="nc-badge ' + (ok ? 'green' : 'gray') + '">' + (ok ? 'İstenen gün alınır' : 'İstenen gün alınmaz') + '</span>' +
           '<input type="checkbox" class="nc-switch" ' + (ok ? 'checked' : '') + ' onchange="NobetCloud.reqSetPerson(\'' + a.id + '\',this.checked)"></label>';
       }).join('') : '<div class="nc-empty">Eşleşen asistan yok.</div>') + '</div>';
     box.innerHTML = h;
     var sInp = $('ncReqSetSearch'); if (sInp && S.reqQ) { sInp.focus(); sInp.setSelectionRange(S.reqQ.length, S.reqQ.length); }
   }
-  function reqSetValue() { var v = (S.reqSet && S.reqSet.value) || {}; return { enabled: v.enabled !== false, blocked: Array.isArray(v.blocked) ? v.blocked.slice() : [] }; }
-  function reqSetGlobal(on) { var v = reqSetValue(); v.enabled = !!on; saveReqSettings(v); }
-  function reqSetPerson(id, on) { var v = reqSetValue(); v.blocked = v.blocked.filter(function (x) { return x !== id; }); if (!on) v.blocked.push(id); saveReqSettings(v); }
+  function reqSetValue() {
+    var v = (S.reqSet && S.reqSet.value) || {};
+    return { enabled: v.enabled !== false, blocked: Array.isArray(v.blocked) ? v.blocked.slice() : [], allowed: Array.isArray(v.allowed) ? v.allowed.slice() : [] };
+  }
+  // Genel anahtar değişince kişi istisnaları sıfırlanır: açıkken herkes açık, kapalıyken herkes kapalı görünür
+  function reqSetGlobal(on) { saveReqSettings({ enabled: !!on, blocked: [], allowed: [] }); }
+  function reqSetPerson(id, on) {
+    var v = reqSetValue();
+    v.blocked = v.blocked.filter(function (x) { return x !== id; });
+    v.allowed = v.allowed.filter(function (x) { return x !== id; });
+    if (v.enabled && !on) v.blocked.push(id);
+    if (!v.enabled && on) v.allowed.push(id);
+    saveReqSettings(v);
+  }
 
 
 
@@ -3200,9 +3213,13 @@
       '.nc-arch-tipx{position:absolute;top:4px;right:8px;border:none;background:none;color:#cbd5e1;font-size:1.3rem;cursor:pointer;line-height:1}',
       '.nc-switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;background:#f8fafc;cursor:pointer}',
       '.nc-switch-row small{color:#64748b;font-weight:400}',
-      '.nc-switch{appearance:none;-webkit-appearance:none;width:46px;height:26px;border-radius:13px;background:#cbd5e1;position:relative;cursor:pointer;flex:none;transition:background .2s}',
-      '.nc-switch::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:left .2s}',
-      '.nc-switch:checked{background:#16a34a}.nc-switch:checked::after{left:23px}',
+      'input.nc-switch,.nc-genitem input.nc-switch{appearance:none;-webkit-appearance:none;box-sizing:border-box;width:48px;height:28px;min-width:48px;margin:0;padding:0;border:none;border-radius:999px;background:#cbd5e1;position:relative;cursor:pointer;flex:none;transition:background .2s ease;box-shadow:inset 0 1px 2px rgba(0,0,0,.12)}',
+      'input.nc-switch::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .2s ease}',
+      'input.nc-switch:checked{background:#16a34a}input.nc-switch:checked::after{transform:translateX(20px)}',
+      'input.nc-switch:focus-visible{outline:2px solid #93c5fd;outline-offset:2px}',
+      '.nc-genitem.nc-req{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:10px 12px}',
+      '.nc-genitem.nc-req .nc-name{overflow-wrap:anywhere}',
+      '@media (max-width:520px){.nc-genitem.nc-req{grid-template-columns:minmax(0,1fr) auto;row-gap:4px}.nc-genitem.nc-req .nc-badge{grid-row:2;grid-column:1;justify-self:start}.nc-genitem.nc-req input.nc-switch{grid-row:1 / span 2;grid-column:2}}',
       '.nc-idea{align-items:flex-start}.nc-idea-text{flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;color:#0f172a}.nc-idea-text small{display:block;color:#94a3b8;font-size:.72rem;margin-top:3px}',
       '.nc-genlist{max-height:50vh;overflow:auto;border:1px solid #e2e8f0;border-radius:10px}.nc-genitem{display:flex;align-items:center;gap:10px;padding:9px 10px;border-bottom:1px solid #f1f5f9;cursor:pointer}',
       '.nc-genitem:hover{background:#f8fafc}.nc-genitem input{width:18px;height:18px;flex:none}.nc-genitem .nc-name{flex:1}',
