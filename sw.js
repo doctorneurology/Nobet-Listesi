@@ -1,12 +1,26 @@
-// Bildirim karşılayıcısı (service worker). Yalnızca anlık bildirimleri gösterir; sayfaları önbelleğe almaz.
+// Service worker: anlık bildirimler + sitenin kendi dosyaları için yedek.
+// Her zaman önce internetten en güncel hâl alınır (sayfa açılışları önbelleksiz); internet yoksa ya da yavaşsa
+// (ör. uygulama uzun süre sonra açılırken) son başarılı kopya kullanılır. Supabase gibi başka sunucular etkilenmez.
+var RT_CACHE = 'nobet-rt-v1';
 self.addEventListener('install', function () { self.skipWaiting(); });
 self.addEventListener('activate', function (e) { e.waitUntil(self.clients.claim()); });
 
-// Sayfa açılışlarında her zaman sunucudaki güncel sayfa getirilir (tarayıcı önbelleğindeki eski sürüm değil).
-// İnternet yoksa normal yükleme denenir. Diğer dosyalara (script, resim) dokunulmaz.
 self.addEventListener('fetch', function (e) {
-  if (e.request.mode !== 'navigate' || e.request.method !== 'GET') return;
-  e.respondWith(fetch(e.request, { cache: 'no-store' }).catch(function () { return fetch(e.request); }));
+  var req = e.request;
+  if (req.method !== 'GET') return;
+  var url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  var isNav = req.mode === 'navigate';
+  if (!isNav && !/\.(js|css|webmanifest|png|json)$/i.test(url.pathname)) return;
+  var key = isNav ? url.origin + url.pathname : req;
+  e.respondWith(fetch(req, isNav ? { cache: 'no-store' } : undefined).then(function (res) {
+    if (res && res.ok && res.type === 'basic') { var copy = res.clone(); caches.open(RT_CACHE).then(function (c) { return c.put(key, copy); }).catch(function () {}); }
+    return res;
+  }).catch(function (err) {
+    return caches.open(RT_CACHE).then(function (c) {
+      return c.match(key).then(function (m) { return m || c.match(req, { ignoreSearch: true }); });
+    }).then(function (m) { if (m) return m; throw err; });
+  }));
 });
 
 self.addEventListener('push', function (e) {

@@ -14,9 +14,9 @@
 <title>Nöbet İstek Alanı</title>
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-<script defer src="config.js?v=20261207e"></script>
-<script defer src="cloud-core.js?v=20261207e"></script>
+<script defer src="vendor/supabase-js-2.45.4.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
+<script defer src="config.js?v=20261212a"></script>
+<script defer src="cloud-core.js?v=20261212a"></script>
 <style>
   :root { --primary:#0f172a; --accent:#3b82f6; --ok:#16a34a; --err:#dc2626; --bg:#f1f5f9; --border:#e2e8f0; --muted:#64748b; }
   * { box-sizing: border-box; }
@@ -164,8 +164,9 @@
   <div class="card center" id="viewLoading"><i class="fas fa-spinner fa-spin"></i> Yükleniyor…</div>
 
   <div class="card hidden" id="viewConfig">
-    <h2>Sistem henüz hazır değil</h2>
-    <p class="sub">Bağlantı ayarları yapılmamış. Lütfen yöneticinize başvurun.</p>
+    <h2>Bağlantı kurulamadı</h2>
+    <p class="sub">Sunucuya şu anda ulaşılamadı. İnternet bağlantınızı kontrol edin; sayfa birkaç saniye içinde kendiliğinden yeniden denenecek.</p>
+    <div class="row" style="justify-content:flex-end; margin-top:12px"><button class="btn btn-primary" type="button" onclick="location.reload()"><i class="fas fa-redo"></i> Yeniden dene</button></div>
   </div>
 
   <!-- Giriş -->
@@ -358,7 +359,15 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   });
 
-  if (!C || !C.configured) { show('viewConfig'); return; }
+  if (!C || !C.configured) {
+    // Dosyalar yüklenemediyse (internet henüz hazır değil vb.) kendiliğinden yeniden denenir: 3, 6, 12… sn (en çok 6 kez)
+    show('viewConfig');
+    var tries = 0; try { tries = +sessionStorage.getItem('nobetLoadRetry') || 0; sessionStorage.setItem('nobetLoadRetry', String(tries + 1)); } catch (e) {}
+    window.addEventListener('online', function () { location.reload(); });
+    if (tries < 6) setTimeout(function () { location.reload(); }, Math.min(30000, 3000 * Math.pow(2, tries)));
+    return;
+  }
+  try { sessionStorage.removeItem('nobetLoadRetry'); } catch (e) {}
   var client = C.getClient();
   $('liRemember').checked = C.getRemember();
 
