@@ -18,10 +18,10 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <!-- Supabase (merkezi tanımlar + Asistan İstek Mesajları). Bağlantı yoksa uygulama yerel kayıtlarla çalışmaya devam eder. -->
     <script defer src="vendor/supabase-js-2.45.4.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-    <script defer src="config.js?v=20261212a"></script>
-    <script defer src="cloud-core.js?v=20261212a"></script>
-    <script defer src="cloud-admin.js?v=20261212a"></script>
-    <script defer src="son-dakika.js?v=20261212a"></script>
+    <script defer src="config.js?v=20261217a"></script>
+    <script defer src="cloud-core.js?v=20261217a"></script>
+    <script defer src="cloud-admin.js?v=20261217a"></script>
+    <script defer src="son-dakika.js?v=20261217a"></script>
 
     <style>
 /* Becayiş Tablosunda Tarih Sütununu Genişletme */
@@ -430,6 +430,9 @@
         #jokerWarningBox { display:none; background: #fffbeb; color: #92400e; border: 1px solid #fcd34d; padding: 15px; border-radius: 8px; margin-bottom: 20px; margin-top: 15px; font-size: 0.9rem; }
         #jokerWarningBox ul { margin: 5px 0 0 20px; padding:0; }
         #jokerWarningBox li { margin-bottom: 4px; }
+        .yb-joker-warn { display:none; background:#fef2f2; color:#991b1b; border:1px solid #fecaca; border-left:5px solid #dc2626; padding:12px 15px; border-radius:8px; margin:12px 0; font-size:0.9rem; }
+        .yb-joker-warn ul { margin:5px 0 0 20px; padding:0; }
+        .yb-joker-warn li { margin-bottom:4px; }
 
         /* Error Modal for Joker */
         #errorReportModal .modal-content { border-left: 5px solid #dc2626; }
@@ -1473,6 +1476,7 @@ div[id*="becayis"] .modal-content {
         </div>
         
 <div id="jokerWarningBox"></div>
+<div id="ybJokerWarnBox" class="yb-joker-warn"></div>
 <div id="servisCountWarningBox"></div>
         <div id="jokerResults"></div>
         
@@ -1513,6 +1517,7 @@ div[id*="becayis"] .modal-content {
                  <div class="preview-flex-item">
                      <div class="preview-header"><i class="fas fa-user-md"></i> Joker Listesi Önizlemesi</div>
                      <div id="finalJokerPreview" style="overflow-x:auto;"></div>
+                     <div id="finalYbJokerWarnBox" class="yb-joker-warn"></div>
                  </div>
              </div>
          </div>
@@ -7102,6 +7107,7 @@ function formatTarihTR(tarihStr) {
 }
 
 function generateReadOnlyJokerTable() {
+    Promise.resolve().then(() => { if (typeof refreshYbJokerWarnings === 'function') refreshYbJokerWarnings(); });
     const aj = getActiveJokersWithTasks(false); 
     if (aj.length === 0) return '';
     
@@ -7390,8 +7396,7 @@ dataRows += `
         zip.file('word/media/logo.png', base64Logo, {base64: true});
         
         zip.generateAsync({type:'blob'}).then(blob => {
-            const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-            a.download = `nobet_listesi_${ay.toLowerCase()}_${yil}.docx`; a.click();
+            nbSaveFile(blob, `nobet_listesi_${ay.toLowerCase()}_${yil}.docx`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
         });
     }
     
@@ -7410,7 +7415,7 @@ dataRows += `
             }); 
             body.push(rowCells); 
         }); 
-        pdfMake.createPdf({ 
+        nbPdfDownload(pdfMake.createPdf({ 
             pageSize: 'A4', pageOrientation: 'portrait', pageMargins: [20, 20, 20, 20],
             content:[ 
                 {text: institution, fontSize: 12, bold: true, alignment: 'center', margin: [0, 0, 0, 2]}, 
@@ -7432,7 +7437,7 @@ dataRows += `
                     }
                 }
             ] 
-        }).download(getSafeFilename('pdf')); 
+        }), getSafeFilename('pdf')); 
     }
 
 function getJokerCiktiServisSayisi(i) {
@@ -7477,15 +7482,23 @@ function exportJokerWord() {
         } 
     });
     html += `</tbody></table></body></html>`; 
-    const b = new Blob([html], {type:'application/msword'}); 
-    const a = document.createElement('a'); 
-    a.href = URL.createObjectURL(b); 
-    a.download = 'joker_listesi.doc'; 
-    a.click();
+    const b = new Blob([html], {type:'application/msword'});
+    nbSaveFile(b, 'joker_listesi.doc', 'application/msword');
 }
    
  
 // --- PNG OLUŞTURUCU VE OTOMATİK EKRAN KIRPMA MODÜLÜ ---
+// Telefon/tablette dosya indirme bağlantısı yerine dosyanın kendisi paylaşım menüsüyle verilir; bilgisayarda indirilir.
+function nbIsTouch() { return !!(window.NobetCloud && window.NobetCloud.isTouchDevice && window.NobetCloud.isTouchDevice()); }
+function nbSaveFile(blob, name, type) {
+    if (nbIsTouch() && window.NobetCloud.deliverFile) { window.NobetCloud.deliverFile(blob, name, type); return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+}
+function nbPdfDownload(pdfDoc, name) {
+    if (nbIsTouch()) { pdfDoc.getBlob(b => nbSaveFile(b, name, 'application/pdf')); return; }
+    pdfDoc.download(name);
+}
 function downloadPdfMakeAsPng(docDefinition, filename) {
     if (typeof pdfjsLib === 'undefined') {
         const script = document.createElement('script');
@@ -7521,6 +7534,7 @@ function renderAndDownloadPng(docDefinition, filename) {
                 page.render(renderContext).promise.then(() => {
                     // Ekran Alıntısı Aracı Gibi Beyaz Boşlukları Otomatik Kırpma Mantığı
                     const croppedCanvas = cropWhiteMargins(canvas, 25);
+                    if (nbIsTouch()) { croppedCanvas.toBlob(b => { if (b) nbSaveFile(b, filename, 'image/png'); else showModernAlert('Hata', 'PNG görseli oluşturulamadı.'); }, 'image/png'); return; }
                     const dataUrl = croppedCanvas.toDataURL('image/png');
                     const a = document.createElement('a');
                     a.href = dataUrl;
@@ -7797,7 +7811,7 @@ function getJokerPdfDocDefinition() {
 
 function exportJokerPDF() {
     const dd = getJokerPdfDocDefinition();
-    pdfMake.createPdf(dd).download('joker_listesi.pdf');
+    nbPdfDownload(pdfMake.createPdf(dd), 'joker_listesi.pdf');
 }
 
 function exportJokerPNG() {
@@ -7894,7 +7908,7 @@ function getWorkplacesPdfDocDefinition() {
 function exportWorkplacesPDF() {
     const dd = getWorkplacesPdfDocDefinition();
     const titleDate = getFormattedMonthYear();
-    pdfMake.createPdf(dd).download(`gorev_yerleri_${titleDate.replace(' ', '_')}.pdf`);
+    nbPdfDownload(pdfMake.createPdf(dd), `gorev_yerleri_${titleDate.replace(' ', '_')}.pdf`);
 }
 
 function exportWorkplacesPNG() {
@@ -7923,6 +7937,58 @@ function exportWorkplacesPNG() {
         return act;
     }
 
+    // Yoğun Bakım sorumlusu Joker olarak başka bir yere yazıldığında (otomatik ya da elle) o gün
+    // diğer Yoğun Bakım sorumlusu nöbet ertesi / izinli ya da o da Joker olarak başka yerdeyse Yoğun Bakım boş kalır.
+    // Liste düzenlemesi engellenmez; yalnızca kırmızı uyarı gösterilir.
+    function computeYbJokerWarnings() {
+        const out = [];
+        if (!Array.isArray(jokerSchedule) || !jokerSchedule.length || !Array.isArray(schedule) || !schedule.length || !Array.isArray(dates)) return out;
+        const g = id => document.getElementById(id);
+        const ownerOf = u => { const el = g('owner_' + u.replace(/\s+/g, '_')); return el ? el.value : ''; };
+        const ybs = [...new Set([ownerOf('Yoğun Bakım 1'), ownerOf('Yoğun Bakım 2')].filter(Boolean))];
+        if (!ybs.length) return out;
+        const slots = [1, 2, 3, 4, 5].map(id => {
+            const sel = g('joker' + id + 'Select'), tg = g('joker' + id + 'Toggle');
+            return { id, name: sel ? sel.value : '', en: id === 1 ? true : !!(tg && tg.checked) };
+        }).filter(x => x.en && x.name);
+        const label = id => id === 5 ? 'İzin Jokeri' : id + '. Joker';
+        const idle = ['', ' ', '-', 'İzinli', 'Nöbet Ertesi', 'Yoğun Bakım'];
+        const e = v => (typeof escHtml === 'function' ? escHtml(v) : String(v));
+        const prevVals = (jokerConfig && jokerConfig.prevDuty) || { d1: {} };
+        jokerSchedule.forEach((row, i) => {
+            if (!row || row.isW || !dates[i] || !row.assignments) return;
+            if (Object.values(row.assignments).some(v => v === 'Yoğun Bakım')) return; // bir joker Yoğun Bakıma yazılmışsa boş değil
+            const resting = [];
+            if (i > 0) { if (schedule[i - 1] && schedule[i - 1].assign) [...activePlaces, 'Refakatçi'].forEach(p => { const a = schedule[i - 1].assign[p]; if (a) resting.push(a.name); }); }
+            else { const d1 = prevVals.d1 || {}; for (let p in d1) resting.push(d1[p]); }
+            const status = n => {
+                const dd = docs.find(d => d.name === n);
+                if (dd && dd.avail && dd.avail[dates[i].str] && Object.values(dd.avail[dates[i].str]).includes('permit')) return 'izinli';
+                if (resting.includes(n)) return 'nöbet ertesi';
+                return '';
+            };
+            const jokerAway = n => { const sl = slots.find(x => x.name === n && !idle.includes(row.assignments[x.id] || '')); return sl ? { id: sl.id, place: row.assignments[sl.id] } : null; };
+            const info = ybs.map(n => ({ n, st: status(n), j: jokerAway(n) }));
+            if (!info.some(x => x.j && !x.st)) return;   // Yoğun Bakımcı jokere çekilmemiş
+            if (!info.every(x => x.st || x.j)) return;    // diğer Yoğun Bakımcı mesaide
+            const parts = info.filter(x => x.j && !x.st).map(x => `<strong>${e(x.n)}</strong> ${label(x.j.id)} olarak <strong>${e(x.j.place)}</strong> alanında çalışıyor`)
+                .concat(info.filter(x => x.st).map(x => `<strong>${e(x.n)}</strong> ${x.st}`));
+            if (ybs.length < 2) parts.push('ikinci Yoğun Bakım sorumlusu seçilmemiş');
+            out.push(`<strong>${row.dateDisplay}</strong>: ${parts.join(', ')}; bu yüzden ${row.dateDisplay} günü Yoğun Bakım boş kaldı.`);
+        });
+        return out;
+    }
+
+    function refreshYbJokerWarnings() {
+        let list = [];
+        try { list = computeYbJokerWarnings(); } catch (err) { console.error('Yoğun Bakım joker kontrolü', err); }
+        const html = list.length ? `<div style="font-weight:bold; margin-bottom:5px;"><i class="fas fa-exclamation-circle"></i> Yoğun Bakım Boş Kalan Günler:</div><ul>${list.map(x => `<li>${x}</li>`).join('')}</ul>` : '';
+        ['ybJokerWarnBox', 'finalYbJokerWarnBox'].forEach(id => {
+            const b = document.getElementById(id); if (!b) return;
+            b.innerHTML = html; b.style.display = list.length ? 'block' : 'none';
+        });
+    }
+
     function displayJokerWarnings(w) {
         const b = document.getElementById('jokerWarningBox');
         if (!b) return;
@@ -7937,6 +8003,7 @@ function exportWorkplacesPNG() {
             b.innerHTML = '';
             b.style.display = 'none';
         }
+        refreshYbJokerWarnings();
     }
 // --- WORD (.DOCX) SÜRÜKLE-BIRAK VE DOSYA YÜKLEME ---
     let swapDragCounter = 0;
