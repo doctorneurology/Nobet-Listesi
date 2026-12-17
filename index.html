@@ -18,10 +18,10 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <!-- Supabase (merkezi tanımlar + Asistan İstek Mesajları). Bağlantı yoksa uygulama yerel kayıtlarla çalışmaya devam eder. -->
     <script defer src="vendor/supabase-js-2.45.4.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-    <script defer src="config.js?v=20261217a"></script>
-    <script defer src="cloud-core.js?v=20261217a"></script>
-    <script defer src="cloud-admin.js?v=20261217a"></script>
-    <script defer src="son-dakika.js?v=20261217a"></script>
+    <script defer src="config.js?v=20261217b"></script>
+    <script defer src="cloud-core.js?v=20261217b"></script>
+    <script defer src="cloud-admin.js?v=20261217b"></script>
+    <script defer src="son-dakika.js?v=20261217b"></script>
 
     <style>
 /* Becayiş Tablosunda Tarih Sütununu Genişletme */
@@ -433,6 +433,19 @@
         .yb-joker-warn { display:none; background:#fef2f2; color:#991b1b; border:1px solid #fecaca; border-left:5px solid #dc2626; padding:12px 15px; border-radius:8px; margin:12px 0; font-size:0.9rem; }
         .yb-joker-warn ul { margin:5px 0 0 20px; padding:0; }
         .yb-joker-warn li { margin-bottom:4px; }
+        .joker-count-toggle-bar { display:flex; justify-content:flex-start; margin:6px 0 12px 0; }
+        .export-note-bar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px; }
+        .btn-export-note { background:#d97706; color:#fff; }
+        .btn-export-note:hover { background:#b45309; }
+        .export-note-summary { color:#92400e; font-size:0.85rem; }
+        .en-kinds { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
+        .en-kind { display:flex; align-items:center; gap:6px; padding:7px 11px; border:1px solid #cbd5e1; border-radius:999px; cursor:pointer; font-size:0.9rem; background:#f8fafc; user-select:none; }
+        .en-kind input { width:16px; height:16px; margin:0; cursor:pointer; }
+        .en-kind.en-all { background:#fff7ed; border-color:#fdba74; font-weight:600; }
+        .en-kind .en-dot { width:8px; height:8px; border-radius:50%; background:#d97706; display:inline-block; }
+        .en-item { display:flex; gap:10px; align-items:flex-start; justify-content:space-between; background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:8px 10px; margin-bottom:6px; }
+        .en-item .en-txt { white-space:pre-wrap; word-break:break-word; color:#334155; font-size:0.9rem; }
+        .en-item .en-lbl { font-weight:700; color:#92400e; font-size:0.85rem; margin-bottom:2px; }
 
         /* Error Modal for Joker */
         #errorReportModal .modal-content { border-left: 5px solid #dc2626; }
@@ -1478,6 +1491,13 @@ div[id*="becayis"] .modal-content {
 <div id="jokerWarningBox"></div>
 <div id="ybJokerWarnBox" class="yb-joker-warn"></div>
 <div id="servisCountWarningBox"></div>
+        <div class="joker-count-toggle-bar">
+            <label class="toggle-wrapper" title="">
+                <input type="checkbox" class="toggle-input" id="jokerShowServisCountToggle" checked onchange="setJokerShowServisCount(this.checked)">
+                <div class="toggle-switch"></div>
+                <span class="toggle-label">Serviste çalışan asistan sayısını çıktıda göster</span>
+            </label>
+        </div>
         <div id="jokerResults"></div>
         
         <div style="display:flex; justify-content:space-between; margin-top:30px; border-top:1px solid #e2e8f0; padding-top:20px; align-items:center;">
@@ -1497,6 +1517,10 @@ div[id*="becayis"] .modal-content {
 
          <div id="finalSummaryBox" class="joker-summary-box"></div>
 
+<div class="export-note-bar">
+    <button type="button" class="btn btn-export-note" onclick="openExportNoteModal()"><i class="fas fa-sticky-note"></i> Not Ekle</button>
+    <span id="exportNoteSummary" class="export-note-summary"></span>
+</div>
 <div class="final-export-row">         
     <button class="btn btn-export" style="background:#059669; color:white;" onclick="exportNobetPNG()"><i class="fas fa-file-image"></i> Nöbet PNG</button>
     <button class="btn btn-primary btn-export" style="background:#2b579a" onclick="exportWord()"><i class="fas fa-file-word"></i> Nöbet Word</button>
@@ -1981,6 +2005,22 @@ div[id*="becayis"] .modal-content {
 <div id="errorReportModal" class="modal-overlay"><div class="modal-content" style="max-width:600px;"><div class="modal-header"><h2><i class="fas fa-exclamation-triangle" style="color:#dc2626"></i> Joker Yerleşim Hataları</h2><span class="close-modal" onclick="closeModal('errorReportModal')">&times;</span></div><ul id="errorList" class="error-list"></ul><div style="text-align:right; margin-top:20px;"><button class="btn btn-primary" onclick="closeModal('errorReportModal')">Tamam</button></div></div></div>
 <div id="demoConfirmModal" class="modal-overlay"><div class="modal-content" style="text-align:center; max-width:400px;"><div style="font-size:3rem; color:#8b5cf6; margin-bottom:15px;"><i class="fas fa-bolt"></i></div><h2 style="margin-top:0;">Demo Yüklensin mi?</h2><div style="display:flex; gap:10px; justify-content:center;"><button class="btn btn-ghost" onclick="closeDemoModal()">Hayır</button><button class="btn btn-demo" onclick="executeDemoLoad()">Evet</button></div></div></div>
 <div id="generalConfirmModal" class="modal-overlay"><div class="modal-content" style="text-align:center; max-width:400px;"><h2 id="genConfirmTitle">Emin misiniz?</h2><p id="genConfirmMsg"></p><div style="display:flex; gap:10px; justify-content:center;"><button class="btn btn-ghost" onclick="closeGenModal()">Vazgeç</button><button id="genConfirmBtn" class="btn btn-danger" onclick="executeConfirm()">Evet</button></div></div></div>
+<div id="exportNoteModal" class="modal-overlay" onclick="if(event.target===this) closeExportNoteModal()">
+    <div class="modal-content" style="max-width:560px;">
+        <h3 style="margin:0 0 6px 0; color:#1e293b;"><i class="fas fa-sticky-note" style="color:#d97706;"></i> Çıktılara Not Ekle</h3>
+        <div style="color:#64748b; font-size:0.85rem; margin-bottom:12px;">Not yalnızca seçtiğiniz PNG çıktılarının altında görünür. Not yazılmayan çıktıda hiçbir şey görünmez.</div>
+        <div class="en-kinds" id="exportNoteKinds"></div>
+        <textarea id="exportNoteText" rows="4" placeholder="Notunuzu yazın..." style="width:100%; box-sizing:border-box; padding:10px; border:1px solid #cbd5e1; border-radius:8px; font:inherit; font-size:0.95rem; resize:vertical;"></textarea>
+        <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:10px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-ghost" onclick="closeExportNoteModal()">Kapat</button>
+            <button type="button" class="btn btn-primary" onclick="saveExportNote()"><i class="fas fa-save"></i> Kaydet</button>
+        </div>
+        <div style="margin-top:16px; border-top:1px solid #e2e8f0; padding-top:12px;">
+            <div style="font-weight:700; color:#334155; margin-bottom:8px;">Kayıtlı notlar</div>
+            <div id="exportNoteList"></div>
+        </div>
+    </div>
+</div>
 <div id="generalAlertModal" class="modal-overlay"><div class="modal-content" style="text-align:center; max-width:400px;"><h2 id="genAlertTitle">Uyarı</h2><p id="genAlertMsg"></p><div style="display:flex; justify-content:center;"><button class="btn btn-primary" onclick="closeAlertModal()">Tamam</button></div></div></div>
 
 <script>
@@ -2611,7 +2651,9 @@ let extraServisAssignments = {}; // { "2026-07-01": ["Ahmet Yılmaz","Ayşe Kaya
                 j5Enabled: document.getElementById('joker5Toggle') ? document.getElementById('joker5Toggle').checked : false,
                 owners: {},
                 prevDuty: getCurrentPrevDutyValues(),
-                workplaceAssignments: clone((jokerConfig && jokerConfig.workplaceAssignments) || {})
+                workplaceAssignments: clone((jokerConfig && jokerConfig.workplaceAssignments) || {}),
+                exportNotes: clone((jokerConfig && jokerConfig.exportNotes) || {}),
+                showServisCount: !(jokerConfig && jokerConfig.showServisCount === false)
             }
         };
 
@@ -2787,6 +2829,8 @@ let extraServisAssignments = {}; // { "2026-07-01": ["Ahmet Yılmaz","Ayşe Kaya
         if (!jokerConfig.prevDuty) jokerConfig.prevDuty = { d1:{}, d2:{} };
         if (!jokerConfig.owners) jokerConfig.owners = {};
         if (!jokerConfig.workplaceAssignments) jokerConfig.workplaceAssignments = {};
+        if (typeof syncJokerShowServisCountToggle === 'function') syncJokerShowServisCountToggle();
+        if (typeof renderExportNoteSummary === 'function') renderExportNoteSummary();
 
         renderSpecialUnitsGrid();
         renderWorkplaceGrid();
@@ -6902,6 +6946,7 @@ displayJokerWarnings(jokerWarnings);
     }
 
     function renderJokerTable() {
+        syncJokerShowServisCountToggle();
         const c = document.getElementById('jokerResults'); if(!c) return; if(jokerSchedule.length === 0) { c.innerHTML = ''; return; }
         const aj = getActiveJokersWithTasks(false); if(aj.length === 0) { c.innerHTML = '<p>Görev yok.</p>'; return; }
         let h = `<table class="joker-table"><thead><tr><th>Tarih</th>`; aj.forEach(j => h += `<th>${j.id===5?`İzin Jokeri<br>${j.name}`:`${j.id}. Joker<br>${j.name}`}</th>`); h += `</tr></thead><tbody>`;
@@ -7458,7 +7503,8 @@ function exportJokerWord() {
     let html = `<html><head><meta charset='utf-8'></head><body><table border="1" style="border-collapse:collapse; width:100%;"><thead><tr style="background:#f3e8ff;"><th>Tarih</th>`; 
     aj.forEach(j => html += `<th style="font-weight:normal;">${j.id===5?`İzin Jokeri\n${j.name}`:j.name}</th>`);
     extraPeople.forEach(name => html += `<th style="font-weight:normal;">${name}</th>`);
-    html += `<th style="width:80px; text-align:center; font-weight:normal;">Serviste Aktif Çalışan Asistan Sayısı</th></tr></thead><tbody>`;
+    const showCount = jokerShowServisCount();
+    html += `${showCount ? '<th style="width:80px; text-align:center; font-weight:normal;">Serviste Aktif Çalışan Asistan Sayısı</th>' : ''}</tr></thead><tbody>`;
     
     jokerSchedule.forEach((row, i) => { 
         if (!row.isW) { 
@@ -7478,7 +7524,7 @@ function exportJokerWord() {
             });
             
                         const totalCount = getJokerCiktiServisSayisi(i);
-            html += `<td style="text-align:center; font-weight:normal; color:#475569;">${totalCount}</td></tr>`; 
+            html += (showCount ? `<td style=\"text-align:center; font-weight:normal; color:#475569;\">${totalCount}</td>` : '') + `</tr>`; 
         } 
     });
     html += `</tbody></table></body></html>`; 
@@ -7487,6 +7533,96 @@ function exportJokerWord() {
 }
    
  
+// --- PNG ÇIKTI NOTLARI (yalnızca Nöbet PNG, Görev Yeri PNG, Joker PNG) ---
+const EXPORT_NOTE_KINDS = [
+    { k: 'nobet', l: 'Nöbet PNG' },
+    { k: 'gorev', l: 'Görev Yeri PNG' },
+    { k: 'joker', l: 'Joker PNG' }
+];
+function getExportNotes() {
+    if (!jokerConfig.exportNotes || typeof jokerConfig.exportNotes !== 'object') jokerConfig.exportNotes = {};
+    return jokerConfig.exportNotes;
+}
+function getExportNote(k) { const v = getExportNotes()[k]; return typeof v === 'string' ? v.trim() : ''; }
+function renderExportNoteSummary() {
+    const el = document.getElementById('exportNoteSummary'); if (!el) return;
+    const have = EXPORT_NOTE_KINDS.filter(x => getExportNote(x.k)).map(x => x.l);
+    el.textContent = have.length ? 'Not var: ' + have.join(', ') : '';
+}
+function exportNoteSelected() { return EXPORT_NOTE_KINDS.filter(x => { const c = document.getElementById('enChk_' + x.k); return c && c.checked; }).map(x => x.k); }
+function onExportNoteSelect(all) {
+    const allBox = document.getElementById('enChk_all');
+    if (all) EXPORT_NOTE_KINDS.forEach(x => { const c = document.getElementById('enChk_' + x.k); if (c) c.checked = allBox.checked; });
+    const sel = exportNoteSelected();
+    if (allBox) allBox.checked = sel.length === EXPORT_NOTE_KINDS.length;
+    // Tek çıktı (ya da aynı notu taşıyan çıktılar) seçilince mevcut not düzenlenmek üzere kutuya gelir
+    const ta = document.getElementById('exportNoteText');
+    if (ta && sel.length) {
+        const notes = sel.map(getExportNote);
+        ta.value = notes.every(n => n === notes[0]) ? notes[0] : '';
+    }
+}
+function renderExportNoteModal() {
+    const kinds = document.getElementById('exportNoteKinds');
+    if (kinds) {
+        kinds.innerHTML = `<label class="en-kind en-all"><input type="checkbox" id="enChk_all" onchange="onExportNoteSelect(true)"> Tümü</label>` +
+            EXPORT_NOTE_KINDS.map(x => `<label class="en-kind"><input type="checkbox" id="enChk_${x.k}" onchange="onExportNoteSelect(false)"> ${x.l}${getExportNote(x.k) ? ' <span class="en-dot" title="Kayıtlı not var"></span>' : ''}</label>`).join('');
+    }
+    const list = document.getElementById('exportNoteList');
+    if (list) {
+        const items = EXPORT_NOTE_KINDS.filter(x => getExportNote(x.k));
+        list.innerHTML = items.length ? items.map(x => `<div class="en-item"><div><div class="en-lbl">${x.l}</div><div class="en-txt">${escHtml(getExportNote(x.k))}</div></div>
+            <div style="display:flex; gap:6px; flex-shrink:0;"><button type="button" class="btn btn-sm btn-ghost" title="Düzenle" onclick="editExportNote('${x.k}')"><i class="fas fa-pen"></i></button>
+            <button type="button" class="btn btn-sm btn-danger" title="Notu sil" onclick="deleteExportNote('${x.k}')"><i class="fas fa-trash"></i></button></div></div>`).join('')
+            : '<div style="color:#94a3b8; font-size:0.9rem;">Henüz not yok.</div>';
+    }
+    renderExportNoteSummary();
+}
+function openExportNoteModal() {
+    renderExportNoteModal();
+    const ta = document.getElementById('exportNoteText'); if (ta) ta.value = '';
+    const m = document.getElementById('exportNoteModal'); if (m) m.style.display = 'flex';
+}
+function closeExportNoteModal() { const m = document.getElementById('exportNoteModal'); if (m) m.style.display = 'none'; }
+function editExportNote(k) {
+    EXPORT_NOTE_KINDS.forEach(x => { const c = document.getElementById('enChk_' + x.k); if (c) c.checked = x.k === k; });
+    onExportNoteSelect(false);
+    const ta = document.getElementById('exportNoteText'); if (ta) ta.focus();
+}
+function saveExportNote() {
+    const sel = exportNoteSelected();
+    if (!sel.length) { showModernAlert('Uyarı', 'Önce notun ekleneceği çıktıyı seçin (Nöbet PNG, Görev Yeri PNG, Joker PNG ya da Tümü).'); return; }
+    const txt = (document.getElementById('exportNoteText').value || '').trim();
+    const notes = getExportNotes();
+    sel.forEach(k => { if (txt) notes[k] = txt; else delete notes[k]; });
+    saveData();
+    renderExportNoteModal();
+    document.getElementById('exportNoteText').value = '';
+    const names = EXPORT_NOTE_KINDS.filter(x => sel.includes(x.k)).map(x => x.l).join(', ');
+    if (window.NobetCloud && NobetCloud.toast) NobetCloud.toast(txt ? 'Not kaydedildi: ' + names : 'Not kaldırıldı: ' + names, 'ok');
+}
+function deleteExportNote(k) {
+    const item = EXPORT_NOTE_KINDS.find(x => x.k === k); if (!item) return;
+    const doDelete = () => { delete getExportNotes()[k]; saveData(); renderExportNoteModal(); };
+    if (window.NobetCore && NobetCore.dialog) {
+        NobetCore.dialog({ title: 'Not silinsin mi?', message: item.l + ' çıktısındaki not silinecek.', okText: 'Sil', cancelText: 'Vazgeç' }).then(ok => { if (ok) doDelete(); });
+    } else doDelete();
+}
+// Not varsa PNG'nin altına eklenir (imza satırından önce); sayfa sonuna taşmasın diye sayfa boyu içeriğe göre uzar.
+function addExportNoteToDoc(dd, k, opts) {
+    const note = getExportNote(k); if (!note || !dd || !Array.isArray(dd.content)) return dd;
+    opts = opts || {};
+    const block = { text: [{ text: 'Not: ', bold: true }, note], fontSize: opts.fontSize || 10, alignment: 'left', color: '#000000', margin: [0, 8, 0, 0] };
+    if (opts.beforeLast && dd.content.length > 1) dd.content.splice(dd.content.length - 1, 0, block); else dd.content.push(block);
+    dd.pageSize = { width: 595.28, height: 'auto' };
+    return dd;
+}
+
+// --- Joker çıktısında "Serviste Aktif Çalışan Asistan Sayısı" sütunu (hesap her durumda yapılır) ---
+function jokerShowServisCount() { return !(jokerConfig && jokerConfig.showServisCount === false); }
+function syncJokerShowServisCountToggle() { const t = document.getElementById('jokerShowServisCountToggle'); if (t) t.checked = jokerShowServisCount(); }
+function setJokerShowServisCount(on) { jokerConfig.showServisCount = !!on; saveData(); }
+
 // --- PNG OLUŞTURUCU VE OTOMATİK EKRAN KIRPMA MODÜLÜ ---
 // Telefon/tablette dosya indirme bağlantısı yerine dosyanın kendisi paylaşım menüsüyle verilir; bilgisayarda indirilir.
 function nbIsTouch() { return !!(window.NobetCloud && window.NobetCloud.isTouchDevice && window.NobetCloud.isTouchDevice()); }
@@ -7742,6 +7878,7 @@ rowData.push({
         ]
     };
 
+    addExportNoteToDoc(dd, 'nobet', { beforeLast: true, fontSize: 9 });
     downloadPdfMakeAsPng(dd, `nobet_listesi_${ayAdi.toLowerCase()}_${yil}.png`);
 }
 
@@ -7756,7 +7893,8 @@ function getJokerPdfDocDefinition() {
     let headerRow = [{text:'Tarih', bold:true, fontSize: baseFontSize + 2, fillColor: '#dcfce7', alignment: 'center'}]; 
     aj.forEach(j => headerRow.push({text: j.id===5?`İzin Jokeri\n${j.name}`:`${j.id}. Joker\n${j.name}`, bold:false, fontSize: baseFontSize + 1, fillColor: '#dcfce7', alignment: 'center'}));
     extraPeople.forEach(name => headerRow.push({text: name, bold:false, fontSize: baseFontSize + 1, fillColor: '#dcfce7', alignment: 'center'}));
-    headerRow.push({text: 'Serviste Aktif Çalışan\nAsistan Sayısı', bold:false, fontSize: baseFontSize, fillColor: '#dcfce7', alignment: 'center'});
+    const showCount = jokerShowServisCount();
+    if (showCount) headerRow.push({text: 'Serviste Aktif Çalışan\nAsistan Sayısı', bold:false, fontSize: baseFontSize, fillColor: '#dcfce7', alignment: 'center'});
 
     let body = [headerRow];
 
@@ -7778,13 +7916,13 @@ function getJokerPdfDocDefinition() {
             });
 
             const totalCount = getJokerCiktiServisSayisi(i);
-            rowCells.push({text: String(totalCount), fontSize: baseFontSize, bold: false, color: '#475569', alignment: 'center'});
+            if (showCount) rowCells.push({text: String(totalCount), fontSize: baseFontSize, bold: false, color: '#475569', alignment: 'center'});
 
             body.push(rowCells); 
         } 
     });
 
-    const colWidths = ['auto', ...aj.map(() => '*'), ...extraPeople.map(() => '*'), 'auto'];
+    const colWidths = ['auto', ...aj.map(() => '*'), ...extraPeople.map(() => '*'), ...(showCount ? ['auto'] : [])];
 
     return { 
         pageSize: 'A4', 
@@ -7816,6 +7954,7 @@ function exportJokerPDF() {
 
 function exportJokerPNG() {
     const dd = getJokerPdfDocDefinition();
+    addExportNoteToDoc(dd, 'joker', { fontSize: 11 });
     downloadPdfMakeAsPng(dd, 'joker_listesi.png');
 }
 
@@ -7913,6 +8052,7 @@ function exportWorkplacesPDF() {
 
 function exportWorkplacesPNG() {
     const dd = getWorkplacesPdfDocDefinition();
+    addExportNoteToDoc(dd, 'gorev', { beforeLast: true, fontSize: 11 });
     downloadPdfMakeAsPng(dd, 'gorev_yerleri.png');
 }
     
