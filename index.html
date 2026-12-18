@@ -18,10 +18,10 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <!-- Supabase (merkezi tanımlar + Asistan İstek Mesajları). Bağlantı yoksa uygulama yerel kayıtlarla çalışmaya devam eder. -->
     <script defer src="vendor/supabase-js-2.45.4.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-    <script defer src="config.js?v=20261217b"></script>
-    <script defer src="cloud-core.js?v=20261217b"></script>
-    <script defer src="cloud-admin.js?v=20261217b"></script>
-    <script defer src="son-dakika.js?v=20261217b"></script>
+    <script defer src="config.js?v=20261218a"></script>
+    <script defer src="cloud-core.js?v=20261218a"></script>
+    <script defer src="cloud-admin.js?v=20261218a"></script>
+    <script defer src="son-dakika.js?v=20261218a"></script>
 
     <style>
 /* Becayiş Tablosunda Tarih Sütununu Genişletme */
@@ -1619,6 +1619,9 @@ div[id*="becayis"] .modal-content {
             <div style="display:flex; align-items:center; gap:10px;">
                 <button class="btn btn-ghost btn-sm" style="border:1px solid #cbd5e1; color:#1e293b; background:#f8fafc;" onclick="document.getElementById('docxImportInput').click()">
                     <i class="fas fa-file-upload" style="color:#2563eb;"></i> Eski Nöbet Listesini Yükle
+                </button>
+                <button id="btnSwapAddRefakatci" class="btn btn-ghost btn-sm" style="border:1px solid #99f6e4; color:#134e4a; background:#f0fdfa; display:none;" onclick="swapAddRefakatciColumn()" title="Listeye sonradan giren refakatçiyi eklemek için Refakatçi sütunu açar">
+                    <i class="fas fa-user-plus" style="color:#0d9488;"></i> Refakatçi Ekle
                 </button>
                 <span class="close-modal" onclick="closeModal('modalSwap')">&times;</span>
             </div>
@@ -8719,6 +8722,20 @@ if (icapciColIdx !== -1) {
     let selectedShiftSource = null;
     let selectedShiftTarget = null;
     let allowCrossSwap = false;
+    // Refakatçisi olmayan listeye (ör. dışarıdan yüklenen) becayiş ekranında Refakatçi sütunu eklenebilir.
+    let swapShowRefakatci = false;
+    function swapRefakatciVisible() { return !!(refakatciMode || swapShowRefakatci); }
+    function updateSwapRefakatciBtn() {
+        const b = document.getElementById('btnSwapAddRefakatci');
+        if (b) b.style.display = (tempSwapSchedule && tempSwapSchedule.length && !swapRefakatciVisible()) ? 'inline-flex' : 'none';
+    }
+    function swapAddRefakatciColumn() {
+        if (!tempSwapSchedule || !tempSwapSchedule.length) { showModernAlert('Uyarı', 'Önce bir nöbet listesi yükleyin.'); return; }
+        swapShowRefakatci = true;
+        renderSwapGrid();
+        const info = document.getElementById('swapStatusInfo');
+        if (info) info.innerHTML = '<span style="color:#0d9488;"><i class="fas fa-user-plus"></i> Refakatçi sütunu eklendi. Refakatçi eklemek istediğiniz günün Refakatçi hücresine tıklayıp ismi yazın, sonra Kaydet\'e basın.</span>';
+    }
 
 // Eski, yinelenen saveSwapChanges tanımı kaldırıldı; aşağıdaki güncel tek sürüm kullanılır.
 
@@ -8738,6 +8755,7 @@ if (icapciColIdx !== -1) {
         selectedShiftSource = null;
         selectedShiftTarget = null;
         allowCrossSwap = false;
+        swapShowRefakatci = false;
         originalLoadedSwapSchedule = JSON.parse(JSON.stringify(tempSwapSchedule));
         banaBirakMode = true; toggleBanaBirakMode();
         updateCrossSwapBtnUI();
@@ -8885,6 +8903,7 @@ function renderSwapGrid() {
     }
 
     const leftTable = document.getElementById('swapGridLeftTable');
+    updateSwapRefakatciBtn();
     
     if (!tempSwapSchedule || tempSwapSchedule.length === 0) {
         leftTable.innerHTML = `<div style="text-align:center; padding:40px; color:#64748b;">Nöbet listesi bulunamadı.</div>`;
@@ -8892,7 +8911,7 @@ function renderSwapGrid() {
     }
 
     let allP = [...activePlaces];
-    if (refakatciMode && !allP.includes("Refakatçi")) allP.push("Refakatçi");
+    if (swapRefakatciVisible() && !allP.includes("Refakatçi")) allP.push("Refakatçi");
 
     let html = `<table class="res-table" style="table-layout: fixed; width: 100%; font-size: 0.88rem; margin-top:0;">
         <thead>
@@ -8975,6 +8994,8 @@ statusBadge = `<span class="badge" style="background:${_loss ? '#d97706' : '#16a
 function handleShiftClick(dayIdx, place) {
         const shiftKey = `${dayIdx}_${place}`;
         const currentDoc = tempSwapSchedule[dayIdx].assign ? tempSwapSchedule[dayIdx].assign[place] : null;
+
+        if (place === 'Refakatçi' && !currentDoc && !selectedShiftSource) { openDirectAssignModal(dayIdx, place); return; }
 
         if (banaBirakMode) {
             // İlk tıklama: Hücreyi seç
@@ -9220,6 +9241,14 @@ function saveSwapChanges() {
         if (importedNewList && applyPrevDutyFromMemory()) { try { renderDynamicPrevDuty(); } catch (e) {} }
     }
 
+    // Becayişte refakatçi eklendiyse önizleme ve çıktılarda Refakatçi sütunu normal biçimde görünsün.
+    if (!refakatciMode && cloneSchedule.some(r => r && r.assign && r.assign['Refakatçi'] && r.assign['Refakatçi'].name)) {
+        refakatciMode = true;
+        const rt = document.getElementById('refModeToggle'); if (rt) rt.checked = true;
+        docs.forEach(d => { if (d.targets && !d.targets['Refakatçi']) d.targets['Refakatçi'] = { w: 0, e: 0 }; });
+    }
+    swapShowRefakatci = false;
+
     // Onaylanan yeni nöbet planını ana listeye geçir.
     schedule = cloneSchedule;
     if (!window.currentScheduleData) window.currentScheduleData = {};
@@ -9392,7 +9421,7 @@ function saveSwapChanges() {
     }
 
     function openDirectAssignModal(dayIdx, place) {
-        const d = dates[dayIdx];
+        const d = (tempSwapSchedule[dayIdx] && tempSwapSchedule[dayIdx].date) || dates[dayIdx];
         const cur = tempSwapSchedule[dayIdx].assign ? tempSwapSchedule[dayIdx].assign[place] : null;
         const opts = docs.map(x => `<option value="${escHtml(x.name)}">`).join('');
         showCustomModal("Manuel Nöbet Atama", `<div style="padding:10px;">
