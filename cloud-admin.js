@@ -3087,6 +3087,19 @@
       '<label class="nc-label">Bitiş tarihi</label><input class="nc-input" type="date" id="ncPEnd" value="' + esc(ed) + '" onclick="try{this.showPicker()}catch(e){}">' +
       '<div id="ncPErr" class="nc-err"></div>' +
       '<div class="nc-row-end"><button class="btn btn-ghost nc-ghost" onclick="NobetCloud.close(\'ncEditModal\')">Vazgeç</button><button class="btn btn-primary" id="ncPSave">' + (p ? 'Kaydet' : 'Oluştur ve Aç') + '</button></div></div>');
+    // Başlangıç tarihi seçilince bitiş tarihi o ayın son günü, dönem adı "<Ay> <Yıl>" olur.
+    // Kullanıcı bitiş tarihini ya da adı elle değiştirdiyse o alan artık kendiliğinden değişmez.
+    var AYLAR = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
+    var manual = { t: false, e: false };
+    $('ncPTitle').oninput = function () { manual.t = true; };
+    $('ncPEnd').oninput = $('ncPEnd').onchange = function () { manual.e = true; };
+    $('ncPStart').onchange = $('ncPStart').oninput = function () {
+      var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(this.value || ''); if (!m) return;
+      var y = +m[1], mo = +m[2], last = new Date(y, mo, 0).getDate();
+      if (!manual.e) $('ncPEnd').value = m[1] + '-' + m[2] + '-' + String(last).padStart(2, '0');
+      if (!manual.t) $('ncPTitle').value = AYLAR[mo - 1] + ' ' + y;
+      $('ncPErr').textContent = '';
+    };
     $('ncPSave').onclick = async function () {
       var t = $('ncPTitle').value.trim(), s = $('ncPStart').value, e = $('ncPEnd').value;
       if (!t || !s || !e) { $('ncPErr').textContent = 'Tüm alanları doldurun.'; return; }
