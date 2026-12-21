@@ -277,6 +277,7 @@
       '.sd-row input{width:100%;box-sizing:border-box}.sd-row input[type=checkbox]{width:auto;margin:0}',
       '.sd-place{margin-top:6px;font-size:.8rem;color:#334155}.sd-place input{margin-top:3px}',
       '.sd-daybtn{background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe}',
+      '.sd-date{cursor:pointer}',
       '.sd-cands{display:flex;flex-direction:column;gap:5px;max-height:230px;overflow:auto;padding-right:2px}',
       '.sd-cand{display:flex;justify-content:space-between;gap:8px;align-items:center;text-align:left;border:1px solid #e2e8f0;background:#f8fafc;border-radius:9px;padding:6px 9px;cursor:pointer;font:inherit;color:#0f172a}',
       '.sd-cand:hover{border-color:#94a3b8}.sd-cand.on{background:#0f172a;color:#fff;border-color:#0f172a}',
@@ -335,7 +336,7 @@
     h += '<div><div class="sd-lbl">Gün</div>';
     if (!r.absent || !r.place) h += '<div class="nc-muted" style="font-size:.8rem">Önce izinli asistanı ve görev yerini belirleyin.</div>';
     else if (!r.date && !r.dayOpen) h += '<button class="btn sd-daybtn" onclick="SonDakika.openDay(' + i + ')"><i class="fas fa-calendar-alt"></i> Gün seç</button>';
-    else h += '<input type="date" id="sdDate' + i + '" value="' + esc(r.date || '') + '" onchange="SonDakika.setDate(' + i + ',this.value)">' + (r.date ? '<div class="nc-muted" style="font-size:.78rem;margin-top:3px">' + esc(dayText(r.date)) + '</div>' : '');
+    else h += '<input type="date" class="sd-date" id="sdDate' + i + '" value="' + esc(r.date || '') + '" onclick="try{this.showPicker()}catch(e){}" onchange="this.blur();SonDakika.setDate(' + i + ',this.value)">' + (r.date ? '<div class="nc-muted" style="font-size:.78rem;margin-top:3px">' + esc(dayText(r.date)) + '</div>' : '');
     h += '</div>';
     // 3) Yerine çalışacak asistan
     h += '<div><div class="sd-lbl">Yerine çalışabilecek asistanlar</div>';
