@@ -2124,7 +2124,7 @@
     ensureModal('ncCodesModal', '<div class="modal-content nc-modal-lg">' +
       '<div class="modal-header"><h2><i class="fas fa-id-card" style="color:var(--primary)"></i> ' + esc(title) + '</h2><span class="close-modal" onclick="NobetCloud.close(\'ncCodesModal\')">&times;</span></div>' +
       '<div class="nc-warn"><i class="fas fa-exclamation-triangle"></i> Kodlar güvenlik nedeniyle <b>yalnızca şimdi</b> gösterilir ve sunucuda okunamaz biçimde saklanır. Her kod tek kullanımlıktır. Kodu kişiye özel iletin (toplu gruplara yazmayın).</div>' +
-      '<p>Giriş adresi: <b>' + esc(url) + '</b> → "Aktivasyon / Şifre Belirleme"</p>' +
+      '<p>Giriş adresi: <b>' + esc(url) + '</b> → "Kod ile şifre belirleyin"</p>' +
       (ok.length ? '<table class="nc-table"><thead><tr><th>Asistan</th><th>Kullanıcı adı</th><th>Kod</th><th>Son geçerlilik</th></tr></thead><tbody>' +
         ok.map(function (r) { return '<tr><td>' + esc(r.full_name) + '</td><td><code>' + esc(r.username) + '</code></td><td><code class="nc-code">' + esc(r.code) + '</code></td><td>' + esc(C.fmtDateTime(r.expires_at)) + '</td></tr>'; }).join('') + '</tbody></table>' : '') +
       (bad.length ? '<p class="nc-muted">Atlananlar: ' + bad.map(function (r) { return esc(r.full_name) + ' (' + esc(r.error) + ')'; }).join(', ') + '</p>' : '') +

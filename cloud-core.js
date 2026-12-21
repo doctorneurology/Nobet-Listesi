@@ -129,6 +129,14 @@
     if (/duplicate key|23505/i.test(m)) return 'Bu ad zaten kayıtlı.';
     if (/rate limit|too many/i.test(m)) return 'Çok fazla deneme yapıldı. Lütfen biraz sonra tekrar deneyin.';
     if (/jwt expired|session/i.test(m)) return 'Oturumunuzun süresi doldu. Lütfen yeniden giriş yapın.';
+    if (/timeout|timed out|aborted|abort/i.test(m)) return 'Sunucu zamanında yanıt vermedi. İnternet bağlantınızı kontrol edip yeniden deneyin.';
+    if (/check constraint|23514|invalid input|22P02|22023/i.test(m)) return 'Gönderilen bilgi kabul edilmedi. Sayfayı yenileyip yeniden deneyin.';
+    if (/Sunucu hatası \((5\d\d)\)/.test(m)) return 'Sunucuda geçici bir sorun oluştu. Biraz sonra yeniden deneyin.';
+    // Türkçeye çevrilmemiş teknik (İngilizce) iletiler kullanıcıya gösterilmez; ayrıntısı konsola yazılır
+    if (m && !/[çğıöşüÇĞİÖŞÜ]/.test(m) && /\b(the|not|invalid|error|failed|unexpected|cannot|unable|missing|undefined|null)\b/i.test(m)) {
+      try { console.warn('Hata ayrıntısı:', m); } catch (x) {}
+      return 'Beklenmeyen bir hata oluştu. Sayfayı yenileyip yeniden deneyin; sorun sürerse yöneticinize bildirin.';
+    }
     return m || 'Beklenmeyen bir hata oluştu.';
   }
 

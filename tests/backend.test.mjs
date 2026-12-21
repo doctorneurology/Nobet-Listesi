@@ -303,6 +303,9 @@ check("Değişiklikler denetim kaydına yazılır", (logs ?? []).some((l) => l.a
 // Takvim işaretleri, personelin eski mesajını silmesi, yöneticinin dönem silmesi
 {
   const sAc = await login(`${ra.username}@${DOMAIN}`, SP(pwA));
+  // "İstenen gün alma" anahtarı kapalıysa istenen gün işareti (tasarım gereği) reddedilir; bu blok için geçici olarak açılır
+  const reqSet = (await svc.from("app_settings").select("value").eq("key", "request_settings").maybeSingle()).data;
+  if (reqSet) await svc.from("app_settings").update({ value: { enabled: true, blocked: [], allowed: [] } }).eq("key", "request_settings");
   const P2 = (await admin.c.from("request_periods").insert({ title: `Takvim ${RUN}`, start_date: "2027-03-01", end_date: "2027-03-31" }).select().single()).data;
   const onlyMarks = await sAc.c.from("request_messages").insert({ period_id: P2.id, assistant_id: A.id, body: "", marks: { "2027-03-05": "wanted", "2027-03-06": "permit" } }).select().single();
   check("Personel yalnızca takvimle (mesajsız) istek gönderebilir", !onlyMarks.error, onlyMarks.error?.message);
@@ -331,6 +334,7 @@ check("Değişiklikler denetim kaydına yazılır", (logs ?? []).some((l) => l.a
   const delP = await admin.c.rpc("admin_delete_period", { p_period: P2.id });
   const left = await svc.from("request_periods").select("id").eq("id", P2.id);
   check("Yönetici dönemi mesajlarıyla birlikte silebilir", !delP.error && delP.data === 1 && (left.data ?? []).length === 0, delP.error?.message);
+  if (reqSet) await svc.from("app_settings").update({ value: reqSet.value }).eq("key", "request_settings");
 }
 
 // ---------------------------------------------------------------- temizlik
