@@ -18,10 +18,10 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <!-- Supabase (merkezi tanımlar + Asistan İstek Mesajları). Bağlantı yoksa uygulama yerel kayıtlarla çalışmaya devam eder. -->
     <script defer src="vendor/supabase-js-2.45.4.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-    <script defer src="config.js?v=20261222i"></script>
-    <script defer src="cloud-core.js?v=20261222i"></script>
-    <script defer src="cloud-admin.js?v=20261222i"></script>
-    <script defer src="son-dakika.js?v=20261222i"></script>
+    <script defer src="config.js?v=20261222j"></script>
+    <script defer src="cloud-core.js?v=20261222j"></script>
+    <script defer src="cloud-admin.js?v=20261222j"></script>
+    <script defer src="son-dakika.js?v=20261222j"></script>
 
     <style>
 /* Becayiş Tablosunda Tarih Sütununu Genişletme */
@@ -1333,7 +1333,7 @@ div[id*="becayis"] .modal-content {
                 <div class="toggle-switch"></div>
                 <span class="toggle-label">Tek çalışma alanı</span>
             </label>
-            <span class="assignment-rule-tooltip" data-tip="Bir Asistan sadece tek alanda çalışabilir. Eğer seçeneği kapalı konuma getirirseniz bir asistan birden çok yerde görevlendirilebilir." aria-label="Açıklama">?</span>
+            <span class="assignment-rule-tooltip" data-tip="Açık konuma getirirseniz bir asistan yalnızca tek alanda görevlendirilebilir. Kapalı konumda bir asistan birden çok yerde görevlendirilebilir." aria-label="Açıklama">?</span>
         </div>
         <div style="margin-bottom:18px;">
             <h2 style="margin:0 0 6px 0; color:#1e293b; font-size:1.2rem;"><i class="fas fa-tasks" style="color:#7c3aed;"></i> Çalışma Yerleri</h2>
@@ -1460,6 +1460,14 @@ div[id*="becayis"] .modal-content {
     </div>
 
     <div class="content" id="p5">
+        <div class="assignment-rule-bar">
+            <label class="toggle-wrapper" title="">
+                <input type="checkbox" class="toggle-input assignment-rule-toggle" id="singleAssignmentToggleJokers" checked onchange="setSingleWorkplaceAssignmentRule(this.checked)">
+                <div class="toggle-switch"></div>
+                <span class="toggle-label">Tek çalışma alanı</span>
+            </label>
+            <span class="assignment-rule-tooltip" data-tip="Açık konuma getirirseniz bir asistan yalnızca tek alanda görevlendirilebilir. Kapalı konumda bir asistan birden çok yerde görevlendirilebilir." aria-label="Açıklama">?</span>
+        </div>
         <div style="margin-bottom:20px;">
              <div class="history-bar" id="jokerHistoryBar"></div>
         </div>
@@ -1519,9 +1527,15 @@ div[id*="becayis"] .modal-content {
          <div class="preview-header"><i class="fas fa-history"></i> Önceki Nöbet Listesi Denemeleri</div>
          <div id="finalHistoryPills" class="history-pill-container"></div>
          
-<div style="margin-bottom:20px; display:flex; gap:10px; flex-wrap:wrap;">
+<div style="margin-bottom:20px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
              <button class="btn btn-dark" onclick="openSummaryModal()"><i class="fas fa-chart-pie"></i> Özet Raporu Görüntüle</button>
              <button class="btn btn-purple" style="background:#7c3aed" onclick="openSwapModal()"><i class="fas fa-exchange-alt"></i> Nöbet Takası (Becayiş)</button>
+             <label class="toggle-wrapper" title="">
+                 <input type="checkbox" class="toggle-input" id="jokerShowServisCountToggleFinal" checked onchange="setJokerShowServisCount(this.checked)">
+                 <div class="toggle-switch"></div>
+                 <span class="toggle-label">Serviste çalışan asistan sayısını çıktıda göster</span>
+             </label>
+             <span id="finalServisAktifButtonTarget" style="display:contents;"></span>
          </div>
 
          <div id="finalSummaryBox" class="joker-summary-box"></div>
@@ -7184,6 +7198,9 @@ displayJokerWarnings(jokerWarnings);
         if (targetStep === 3) {
             const serviceTarget = document.getElementById('taskServisAktifButtonTarget');
             if (serviceTarget) serviceTarget.appendChild(serviceButton);
+        } else if (targetStep === 7) {
+            const finalTarget = document.getElementById('finalServisAktifButtonTarget');
+            if (finalTarget) finalTarget.appendChild(serviceButton);
         } else {
             const serviceAnchor = document.getElementById('sharedServisAktifButtonHomeAnchor');
             if (serviceAnchor && serviceAnchor.parentNode) serviceAnchor.parentNode.insertBefore(serviceButton, serviceAnchor.nextSibling);
@@ -7230,6 +7247,7 @@ displayJokerWarnings(jokerWarnings);
             renderHistoryButtons();
             syncAllDropdowns();
         }
+        if (n === 7) moveSharedTaskPanels(7);
         if (n === 7) renderFinalPage();
 
         document.querySelectorAll('.step').forEach(step => step.classList.remove('active'));
@@ -7772,8 +7790,9 @@ function addExportNoteToDoc(dd, k, opts) {
 
 // --- Joker çıktısında "Serviste Aktif Çalışan Asistan Sayısı" sütunu (hesap her durumda yapılır) ---
 function jokerShowServisCount() { return !(jokerConfig && jokerConfig.showServisCount === false); }
-function syncJokerShowServisCountToggle() { const t = document.getElementById('jokerShowServisCountToggle'); if (t) t.checked = jokerShowServisCount(); }
-function setJokerShowServisCount(on) { jokerConfig.showServisCount = !!on; saveData(); }
+// 6. Joker ve 7. Sonuç sayfalarındaki iki anahtar aynı ayarı gösterir; biri değişince öteki de değişir.
+function syncJokerShowServisCountToggle() { ['jokerShowServisCountToggle', 'jokerShowServisCountToggleFinal'].forEach(id => { const t = document.getElementById(id); if (t) t.checked = jokerShowServisCount(); }); }
+function setJokerShowServisCount(on) { jokerConfig.showServisCount = !!on; syncJokerShowServisCountToggle(); saveData(); }
 
 // --- PNG OLUŞTURUCU VE OTOMATİK EKRAN KIRPMA MODÜLÜ ---
 // Telefon/tablette dosya indirme bağlantısı yerine dosyanın kendisi paylaşım menüsüyle verilir; bilgisayarda indirilir.
