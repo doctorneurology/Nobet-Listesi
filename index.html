@@ -18,10 +18,10 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <!-- Supabase (merkezi tanımlar + Asistan İstek Mesajları). Bağlantı yoksa uygulama yerel kayıtlarla çalışmaya devam eder. -->
     <script defer src="vendor/supabase-js-2.45.4.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-    <script defer src="config.js?v=20261222b"></script>
-    <script defer src="cloud-core.js?v=20261222b"></script>
-    <script defer src="cloud-admin.js?v=20261222b"></script>
-    <script defer src="son-dakika.js?v=20261222b"></script>
+    <script defer src="config.js?v=20261222c"></script>
+    <script defer src="cloud-core.js?v=20261222c"></script>
+    <script defer src="cloud-admin.js?v=20261222c"></script>
+    <script defer src="son-dakika.js?v=20261222c"></script>
 
     <style>
 /* Becayiş Tablosunda Tarih Sütununu Genişletme */
@@ -2414,6 +2414,10 @@ window.addEventListener('DOMContentLoaded', () => {
             if (nx < jokerExtraCount() && rm >= 6 && rm <= 5 + jokerExtraCount()) { deleteExtraJokerSlot(rm); jokersChanged = true; }
             while (jokerExtraCount() > nx) { deleteExtraJokerSlot(5 + jokerExtraCount()); jokersChanged = true; }
             while (jokerExtraCount() < nx) { if (!createExtraJokerSlot()) break; jokersChanged = true; }
+            // Önceki sürümde işareti kaldırılıp yerinde kalan ek Jokerler (j6:false ...) silinir; düzeltilmiş ayar buluta geri yazılır
+            let staleExtras = false;
+            for (let k = 5 + jokerExtraCount(); k >= 6; k--) if (rules.jokers['j' + k] === false) { deleteExtraJokerSlot(k); staleExtras = jokersChanged = true; }
+            if (staleExtras) setTimeout(() => { try { saveData(); } catch (e) {} }, 0);
             [2, 3, 4, 5].forEach(k => {
                 if (rules.jokers['j' + k] === undefined) return;
                 const v = !!rules.jokers['j' + k];
