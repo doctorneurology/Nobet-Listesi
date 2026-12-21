@@ -1074,7 +1074,7 @@
     if (tab) S.tab = tab;
     ensureModal('ncAdminModal', '<div class="modal-content nc-modal-lg">' +
       '<div class="modal-header"><h2><i class="fas fa-user-shield" style="color:var(--primary)"></i> Admin Paneli</h2>' +
-      '<div class="nc-head-right"><span class="nc-sync"><button class="nc-copylink" type="button" title="Personel giriş adresini kopyala" onclick="NobetCloud.copyStaffUrl()"><i class="fas fa-copy"></i></button> Personel giriş adresi:<a href="personel.html" target="_blank" rel="noopener">personel.html</a></span><button type="button" id="ncBellBtn" class="nc-bell" onclick="NobetCloud.togglePush()" title="Bildirimler"><i class="fas fa-bell-slash"></i> Bildirimler</button><span id="ncSyncStatus" class="nc-sync"></span><span class="close-modal" onclick="NobetCloud.close(\'ncAdminModal\')">&times;</span></div></div>' +
+      '<div class="nc-head-right"><span class="nc-sync"><button class="nc-copylink" type="button" title="Personel giriş adresini kopyala" onclick="NobetCloud.copyStaffUrl()"><i class="fas fa-copy"></i></button> Personel giriş adresi:<a href="personel.html" target="_blank" rel="noopener">personel.html</a></span><button type="button" id="ncBellBtn" class="nc-bell" onclick="NobetCloud.togglePush()" title="Bildirimler"><i class="fas fa-bell-slash"></i> Bildirimler</button><button type="button" id="ncNotifySetBtn" class="nc-bell" onclick="NobetCloud.openNotifySettings()" title="Hangi durumlarda bildirim geleceğini seçin"><i class="fas fa-sliders-h"></i> Bildirim Ayarları</button><span id="ncSyncStatus" class="nc-sync"></span><span class="close-modal" onclick="NobetCloud.close(\'ncAdminModal\')">&times;</span></div></div>' +
       '<div class="nc-tabs" id="ncTabs"></div><div id="ncPanelBody"></div>' +
       '</div>');
     setStatus(S.status);
@@ -1111,13 +1111,14 @@
   var JOKER_EXTRA_MAX = 7; // 5.–11. Joker (iç numara j6–j12; j5 = İzin Jokeri)
   function jkLabel(k) { var id = +String(k).slice(1); return id === 5 ? 'İzin Jokeri' : (id >= 6 ? id - 1 : id) + '. Joker'; }
   function jkExtra(r) { return Math.max(0, Math.min(JOKER_EXTRA_MAX, parseInt(r.jokers.extra, 10) || 0)); }
-  function jkKeys(r) { var a = ['j2', 'j3', 'j4']; for (var i = 0; i < jkExtra(r); i++) a.push('j' + (6 + i)); a.push('j5'); return a; }
+  function jkExtraKeys(r) { var a = []; for (var i = 0; i < jkExtra(r); i++) a.push('j' + (6 + i)); return a; }
   function rulesNow() {
     var r = (S.defs && S.defs.app_rules) || currentRules() || { duty_places: [], jokers: {} };
     return JSON.parse(JSON.stringify({ duty_places: r.duty_places || [], jokers: r.jokers || {} }));
   }
   function renderRules() {
     var r = rulesNow(), n = r.duty_places.length;
+    var jkBox = function (k) { return '<label class="nc-check nc-jk"><input type="checkbox" ' + (r.jokers[k] ? 'checked' : '') + ' onchange="NobetCloud.rulesJoker(\'' + k + '\', this.checked)"> ' + jkLabel(k) + '</label>'; };
     var h = '<div class="nc-info">Bu ayarlar uygulamadaki <b>1. Ayarlar → Nöbet Yerleri</b> penceresi ve <b>3. Çalışma Yerleri</b> sayfasındaki Joker kutucuklarıyla aynıdır. ' +
       'Nereden değiştirirseniz değiştirin diğer yerde ve diğer bilgisayarlarda otomatik güncellenir.</div>';
     h += '<h3 class="nc-h3">Nöbet Yerleri <span class="nc-count">' + n + '</span></h3>';
@@ -1130,9 +1131,10 @@
         (n > 1 ? '<button title="Kaldır" class="danger" onclick="NobetCloud.rulesDel(' + i + ')"><i class="fas fa-trash"></i></button>' : '') + '</span></div>';
     }).join('') + '</div>';
     h += '<h3 class="nc-h3">Jokerler</h3><p class="nc-hint">1. Joker her zaman açıktır. Açık olan Jokerler 3. Çalışma Yerleri sayfasında görünür; oradan ve 6. Joker sayfasından da eklenip çıkarılabilir, hepsi birlikte güncellenir.</p><div class="nc-toolbar">' +
-      jkKeys(r).map(function (k) {
-        return '<label class="nc-check nc-jk"><input type="checkbox" ' + (r.jokers[k] ? 'checked' : '') + ' onchange="NobetCloud.rulesJoker(\'' + k + '\', this.checked)"> ' + jkLabel(k) + '</label>';
-      }).join('') +
+      ['j2', 'j3', 'j4'].map(jkBox).join('') +
+      jkExtraKeys(r).map(function (k) {
+        return '<span class="nc-check nc-jk nc-jkx">' + jkLabel(k) + '<button type="button" title="Bu Jokeri kaldır" onclick="NobetCloud.rulesDelJoker(' + k.slice(1) + ')"><i class="fas fa-times"></i></button></span>';
+      }).join('') + jkBox('j5') +
       (jkExtra(r) < JOKER_EXTRA_MAX ? '<button class="btn btn-success" onclick="NobetCloud.rulesAddJoker()"><i class="fas fa-plus"></i> Joker Ekle</button>' : '') + '</div>';
     return h;
   }
@@ -1162,10 +1164,24 @@
   function rulesJoker(k, v) { var r = rulesNow(); r.jokers[k] = !!v; saveRulesFromPanel(r); }
   // Sıradaki kapalı Joker açılır; hepsi açıksa yeni bir Joker (5., 6. ...) eklenir.
   function rulesAddJoker() {
-    var r = rulesNow(), off = jkKeys(r).filter(function (k) { return k !== 'j5' && !r.jokers[k]; })[0];
+    var r = rulesNow(), off = ['j2', 'j3', 'j4'].filter(function (k) { return !r.jokers[k]; })[0];
+    delete r.jokers.removed;
     if (off) { r.jokers[off] = true; saveRulesFromPanel(r); return; }
     var n = jkExtra(r); if (n >= JOKER_EXTRA_MAX) { alertBox('Eklenemedi', 'En fazla ' + (4 + JOKER_EXTRA_MAX) + ' Joker (İzin Jokeri hariç) eklenebilir.'); return; }
     r.jokers.extra = n + 1; r.jokers['j' + (6 + n)] = true; saveRulesFromPanel(r);
+  }
+  // Ek Joker (5., 6. ...) tamamen kaldırılır; sonrakiler bir sıra yukarı kayar, sayı azalır.
+  function rulesDelJoker(id) {
+    var r = rulesNow(), n = jkExtra(r); id = +id; if (id < 6 || id > 5 + n) return;
+    var who = ''; try { who = typeof window.jokerSelName === 'function' ? window.jokerSelName(id) : ''; } catch (e) {}
+    var go = function () {
+      for (var k = id; k < 5 + n; k++) r.jokers['j' + k] = true;
+      delete r.jokers['j' + (5 + n)];
+      r.jokers.extra = n - 1; r.jokers.removed = id;
+      if (!r.jokers.extra) delete r.jokers.extra;
+      saveRulesFromPanel(r);
+    };
+    if (who) confirmBox('Joker Kaldır', who + ', "' + jkLabel('j' + id) + '" görevinden çıkarılacak ve bu Joker alanı kaldırılacak. Joker listesi yeniden hesaplanır. Devam edilsin mi?', go); else go();
   }
 
   // Uygulamanın kendi Dışa Aktar / İçe Aktar işlevleri (exportSettings / importSettings, index.html)
@@ -1584,6 +1600,56 @@
       finally { if (btn) btn.disabled = false; }
     });
   }
+
+  // ------------------------------------------------------------------ Bildirim Ayarları (app_settings 'admin_notify')
+  // Yönetici cihazlarına hangi durumlarda bildirim gideceği. Sunucu (veritabanı tetikleyicisi ve push-notify) bu ayarı okur.
+  var NOTIFY_OPTS = [
+    ['code_manual', true, 'Şifre kodu talebi: kodu sizin üretmeniz gerektiğinde', 'Asistanın kayıtlı cihazı olmadığı için kod otomatik gönderilemedi; Kod Talepleri\'nden üretmeniz gerekir.'],
+    ['code_auto', true, 'Şifre kodu talebi: kod otomatik gönderildiğinde', 'Kod asistanın kendi cihazına otomatik gitti; bilgi amaçlı bildirim.'],
+    ['request_new', false, 'Yeni nöbet isteği gönderildiğinde', 'Bir asistan açık dönem için isteğini ilk kez gönderdiğinde.'],
+    ['request_update', false, 'Nöbet isteği güncellendiğinde', 'Bir asistan gönderdiği isteği veya takvim işaretlerini değiştirdiğinde.']
+  ];
+  function notifyValue() {
+    var v = (S.notifySet && S.notifySet.value) || {}, o = {};
+    NOTIFY_OPTS.forEach(function (x) { o[x[0]] = typeof v[x[0]] === 'boolean' ? v[x[0]] : x[1]; });
+    return o;
+  }
+  async function loadNotifySettings() {
+    var r = await C.getClient().from('app_settings').select('*').eq('key', 'admin_notify').maybeSingle();
+    S.notifySet = r.error ? { error: C.friendlyError(r.error) } : { row: r.data, value: (r.data && r.data.value) || {} };
+    renderNotifySettings();
+  }
+  async function saveNotifySettings(value) {
+    var c = C.getClient(), row = S.notifySet && S.notifySet.row;
+    var r = row ? await c.from('app_settings').update({ value: value }).eq('key', 'admin_notify').eq('version', row.version).select()
+                : await c.from('app_settings').insert({ key: 'admin_notify', value: value }).select();
+    if (r.error || !r.data || !r.data.length) { alertBox('Kaydedilemedi', r.error ? C.friendlyError(r.error) : 'Ayar başka bir oturumda değişti; güncel hâli yüklendi.'); return loadNotifySettings(); }
+    S.notifySet = { row: r.data[0], value: r.data[0].value };
+    renderNotifySettings();
+    toast('Bildirim ayarı kaydedildi', 'ok');
+  }
+  function openNotifySettings() {
+    ensureModal('ncNotifySetModal', '<div class="modal-content nc-modal-sm" style="max-width:560px">' +
+      '<div class="modal-header"><h2><i class="fas fa-bell" style="color:var(--primary)"></i> Bildirim Ayarları</h2><span class="close-modal" onclick="NobetCloud.close(\'ncNotifySetModal\')">&times;</span></div>' +
+      '<div id="ncNotifySetBody"><div class="nc-empty"><i class="fas fa-spinner fa-spin"></i> Yükleniyor…</div></div></div>');
+    $('ncNotifySetModal').style.zIndex = 4000;
+    show('ncNotifySetModal');
+    loadNotifySettings();
+  }
+  function renderNotifySettings() {
+    var box = $('ncNotifySetBody'); if (!box) return;
+    var st = S.notifySet; if (!st) return;
+    if (st.error) { box.innerHTML = '<div class="nc-warn">' + esc(st.error) + '</div>'; return; }
+    var v = notifyValue();
+    var h = '<p class="nc-hint"><i class="fas fa-info-circle"></i> Bildirim almak istediğiniz durumları seçin. Ayar, bildirimleri açık olan bütün yönetici cihazları için geçerlidir. ' +
+      'Bir cihazda bildirimleri açıp kapatmak için Admin Paneli üstündeki <b>Bildirimler</b> düğmesini kullanın.</p>';
+    h += NOTIFY_OPTS.map(function (x) {
+      return '<label class="nc-switch-row"><span><b>' + esc(x[2]) + '</b><br><small>' + esc(x[3]) + '</small></span>' +
+        '<input type="checkbox" class="nc-switch" ' + (v[x[0]] ? 'checked' : '') + ' onchange="NobetCloud.notifySet(\'' + x[0] + '\',this.checked)"></label>';
+    }).join('');
+    box.innerHTML = h;
+  }
+  function notifySet(k, on) { var v = notifyValue(); v[k] = !!on; saveNotifySettings(v); }
 
   // ------------------------------------------------------------------ İstekleri Düzenle (istenen gün alma açık/kapalı, kişi bazında)
   async function loadReqSettings() {
@@ -3173,6 +3239,7 @@
       '.nc-modal-lg{width:980px!important;max-width:96%!important;max-height:90vh!important;padding:22px!important}',
       '.nc-modal-sm{width:440px!important;max-width:94%!important;padding:22px!important}',
       '.nc-head-right{display:flex;align-items:center;gap:14px}',
+      '.nc-jkx{gap:4px}.nc-jkx button{border:none;background:transparent;color:#94a3b8;cursor:pointer;padding:0 2px}.nc-jkx button:hover{color:#dc2626}' +
       '.nc-bell{border:1px solid #cbd5e1;background:#fff;color:#475569;border-radius:16px;padding:4px 10px;font-size:.78rem;font-weight:700;cursor:pointer;white-space:nowrap}.nc-bell.on{background:#ecfdf5;border-color:#86efac;color:#15803d}',
       '.nc-sync{font-size:.78rem;color:#475569;display:inline-flex;align-items:center;gap:6px}.nc-dot{width:9px;height:9px;border-radius:50%;display:inline-block}',
       '.nc-tabs{margin:-8px 0 16px;border-bottom:1px solid #e2e8f0;padding-bottom:10px}',
@@ -3356,6 +3423,7 @@
     annPick: function (id, on) { if (on) S.annSel[id] = true; else delete S.annSel[id]; renderAnnList(); },
     annAll: function (on) { if (on) annVisible().forEach(function (a) { S.annSel[a.id] = true; }); else S.annSel = {}; renderAnnList(); },
     openReqSettings: openReqSettings, reqSetGlobal: reqSetGlobal, reqSetPerson: reqSetPerson,
+    openNotifySettings: openNotifySettings, notifySet: notifySet,
     reqSetFilter: function (v) { S.reqQ = v; renderReqSettings(); },
     archOpen: archOpen, archDelete: archDelete, archUpload: archUpload, archUploadOpen: archUploadOpen, archInfo: archInfo, archTipPlace: archTipPlace,
     archYear: function (y) { S.archYear = y; renderPanel(); },
@@ -3370,7 +3438,7 @@
     isCloudAssistant: function (name) { return !!cloudAssistantByName(name); },
     toggleReqHistory: function () { S.showReqHistory = !S.showReqHistory; renderPanel(); },
     issueReqCode: issueReqCode, cancelReq: cancelReq,
-    rulesAdd: rulesAdd, rulesMove: rulesMove, rulesDel: rulesDel, rulesJoker: rulesJoker, rulesAddJoker: rulesAddJoker,
+    rulesAdd: rulesAdd, rulesMove: rulesMove, rulesDel: rulesDel, rulesJoker: rulesJoker, rulesAddJoker: rulesAddJoker, rulesDelJoker: rulesDelJoker,
     copyStaffUrl: function () {
       var url = new URL("personel.html", location.href).href;
       var done = function () { toast("Personel giriş adresi kopyalandı: " + url, "ok"); };
@@ -3402,12 +3470,12 @@
       var b = $('ncBellBtn'); if (b) b.disabled = true;
       try {
         if (await C.push.status('admin')) {
-          var off = await C.dialog({ title: 'Bildirimler açık', message: 'Bu cihaz, asistanlar şifre kodu istediğinde bildirim alıyor. Kapatmak istiyor musunuz?', okText: 'Bildirimleri kapat', cancelText: 'Vazgeç', danger: true });
+          var off = await C.dialog({ title: 'Bildirimler açık', message: 'Bu cihaz, Bildirim Ayarları\'nda seçtiğiniz durumlarda bildirim alıyor. Kapatmak istiyor musunuz?', okText: 'Bildirimleri kapat', cancelText: 'Vazgeç', danger: true });
           if (off) await C.push.disable('admin');
         } else {
           await C.push.enable('admin');
           await C.push.test('admin');
-          C.dialog({ title: 'Bildirimler açıldı', message: 'Bu cihaza bir test bildirimi gönderildi; birkaç saniye içinde görmeniz gerekir.\n\nAsistanlar şifre kodu istediğinde bu cihaza bildirim gelecek.', cancelText: null });
+          C.dialog({ title: 'Bildirimler açıldı', message: 'Bu cihaza bir test bildirimi gönderildi; birkaç saniye içinde görmeniz gerekir.\n\nHangi durumlarda bildirim geleceğini "Bildirim Ayarları" düğmesinden seçebilirsiniz.', cancelText: null });
         }
       } catch (e) { C.dialog({ title: 'Bildirimler açılamadı', message: e && e.message ? e.message : C.friendlyError(e), cancelText: null }); }
       finally { if (b) b.disabled = false; refreshAdminBell(); }

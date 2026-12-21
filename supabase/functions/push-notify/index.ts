@@ -56,19 +56,25 @@ Deno.serve(async (req) => {
     return (data ?? []) as Sub[];
   };
   const results: unknown[] = [];
+  // Yönetici Bildirim Ayarları (app_settings 'admin_notify'); ayar yoksa varsayılanlar geçerli
+  const adminNotify = async (key: string, def: boolean) => {
+    const { data } = await db.from("app_settings").select("value").eq("key", "admin_notify").maybeSingle();
+    const v = (data?.value ?? {}) as Record<string, unknown>;
+    return typeof v[key] === "boolean" ? v[key] as boolean : def;
+  };
 
   if (ev.type === "test" && ev.sub_id) {
     // "Test bildirimi gönder": yalnızca isteyen cihaza
     const { data: s } = await db.from("push_subscriptions").select("id,endpoint,p256dh,auth,role").eq("id", ev.sub_id).maybeSingle();
     if (s) results.push(await send(db, [s as Sub], {
       title: "Bildirimler açık",
-      body: s.role === "admin" ? "Bu cihaz şifre kodu taleplerinin bildirimlerini alacak." : "Bu cihaz nöbet dönemi ve görevlendirme bildirimlerini alacak.",
+      body: s.role === "admin" ? "Bu cihaz, Bildirim Ayarları'nda seçtiğiniz durumlarda bildirim alacak." : "Bu cihaz nöbet dönemi ve görevlendirme bildirimlerini alacak.",
       url: s.role === "admin" ? "index.html" : "personel.html", tag: "test", icon: s.role === "admin" ? "admin-icon-192.png" : "icon-192.png",
     }));
   } else if (ev.type === "request" && ev.message_id) {
     // Asistan isteğini gönderdi / güncelledi → yönetici cihazları
     const { data: m } = await db.from("request_messages").select("id, assistants(full_name), request_periods(title)").eq("id", ev.message_id).maybeSingle();
-    if (m) {
+    if (m && await adminNotify(ev.op === "INSERT" ? "request_new" : "request_update", false)) {
       const name = (m as any).assistants?.full_name ?? "Bir asistan", period = (m as any).request_periods?.title ?? "";
       results.push(await send(db, await subsOf("admin"), {
         title: ev.op === "INSERT" ? "Yeni nöbet isteği" : "Nöbet isteği güncellendi",
@@ -93,7 +99,7 @@ Deno.serve(async (req) => {
       .eq("id", ev.request_id).is("admin_notified_at", null).in("status", ["pending", "code_issued"])
       .select("id, short_no, created_at, status, code_delivered, assistants(full_name, username)");
     const r = (q ?? [])[0] as any;
-    if (r) {
+    if (r && await adminNotify(r.code_delivered ? "code_auto" : "code_manual", true)) {
       const a = r.assistants ?? {};
       const when = new Date(r.created_at).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
       results.push(await send(db, await subsOf("admin"), {

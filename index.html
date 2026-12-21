@@ -18,10 +18,10 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <!-- Supabase (merkezi tanımlar + Asistan İstek Mesajları). Bağlantı yoksa uygulama yerel kayıtlarla çalışmaya devam eder. -->
     <script defer src="vendor/supabase-js-2.45.4.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-    <script defer src="config.js?v=20261222a"></script>
-    <script defer src="cloud-core.js?v=20261222a"></script>
-    <script defer src="cloud-admin.js?v=20261222a"></script>
-    <script defer src="son-dakika.js?v=20261222a"></script>
+    <script defer src="config.js?v=20261222b"></script>
+    <script defer src="cloud-core.js?v=20261222b"></script>
+    <script defer src="cloud-admin.js?v=20261222b"></script>
+    <script defer src="son-dakika.js?v=20261222b"></script>
 
     <style>
 /* Becayiş Tablosunda Tarih Sütununu Genişletme */
@@ -2409,11 +2409,12 @@ window.addEventListener('DOMContentLoaded', () => {
         }
         if (rules.jokers) {
             const nx = Math.max(0, Math.min(JOKER_EXTRA_MAX, parseInt(rules.jokers.extra, 10) || 0));
-            if (nx > jokerExtraCount()) {
-                for (let k = 6 + jokerExtraCount(); k <= 5 + nx; k++) if (jokerConfig['j' + k + 'Enabled'] === undefined) jokerConfig['j' + k + 'Enabled'] = !!rules.jokers['j' + k];
-                jokerConfig.extraCount = nx; ensureExtraJokerRows(); jokersChanged = true;
-            }
-            [2, 3, 4, 5, ...jokerExtraIds()].forEach(k => {
+            // Admin panelinde belirli bir ek Joker silindiyse ('removed') o alan silinir, sonrakiler kayar
+            const rm = parseInt(rules.jokers.removed, 10);
+            if (nx < jokerExtraCount() && rm >= 6 && rm <= 5 + jokerExtraCount()) { deleteExtraJokerSlot(rm); jokersChanged = true; }
+            while (jokerExtraCount() > nx) { deleteExtraJokerSlot(5 + jokerExtraCount()); jokersChanged = true; }
+            while (jokerExtraCount() < nx) { if (!createExtraJokerSlot()) break; jokersChanged = true; }
+            [2, 3, 4, 5].forEach(k => {
                 if (rules.jokers['j' + k] === undefined) return;
                 const v = !!rules.jokers['j' + k];
                 const el = document.getElementById('joker' + k + 'Toggle');
@@ -4022,18 +4023,41 @@ function addNewWorkplaceUnit() {
             sel.innerHTML = jokerOptionsHtml();
             const prev = jokerConfig['j' + k];
             if (prev && docs.some(d => d.name === prev)) sel.value = prev;
-            document.getElementById('joker' + k + 'Toggle').checked = !!jokerConfig['j' + k + 'Enabled'];
+            jokerConfig['j' + k + 'Enabled'] = true;
+            document.getElementById('joker' + k + 'Toggle').checked = true;
             toggleJokerN(k);
         });
     }
+    // Ek Jokeri tamamen siler: sonraki ek Jokerler bir sıra yukarı kayar (6. Joker 5. olur), sayı bir azalır.
+    function deleteExtraJokerSlot(k) {
+        const ids = jokerExtraIds(); if (!ids.includes(+k)) return false;
+        const last = ids[ids.length - 1];
+        const val = id => { const el = document.getElementById('joker' + id + 'Select'); return el ? (el.value || '') : (jokerConfig['j' + id] || ''); };
+        for (let id = +k; id < last; id++) {
+            const v = val(id + 1), a = document.getElementById('joker' + id + 'Select');
+            if (a) { if (v && ![...a.options].some(o => o.value === v)) a.add(new Option(v, v)); a.value = v; }
+            jokerConfig['j' + id] = v; jokerConfig['j' + id + 'Enabled'] = true;
+            (jokerSchedule || []).forEach(r => ['assignments', 'isResting', 'isPermit'].forEach(f => { if (r && r[f]) r[f][id] = r[f][id + 1] === undefined ? (f === 'assignments' ? '' : false) : r[f][id + 1]; }));
+        }
+        (jokerSchedule || []).forEach(r => ['assignments', 'isResting', 'isPermit'].forEach(f => { if (r && r[f]) delete r[f][last]; }));
+        delete jokerConfig['j' + last]; delete jokerConfig['j' + last + 'Enabled'];
+        const row = document.getElementById('jokerRow' + last); if (row) row.remove();
+        jokerConfig.extraCount = ids.length - 1;
+        updateJokerRowVisibility(); updateExclusion();
+        return true;
+    }
+    // Önceki sürümde kapatılıp yerinde kalan ek Joker alanları kaldırılır
+    function compactExtraJokers() {
+        jokerExtraIds().slice().reverse().forEach(k => { if (jokerConfig['j' + k + 'Enabled'] === false) deleteExtraJokerSlot(k); });
+    }
     // 3., 4. ve ek Joker satırları yalnızca açıkken görünür; 1., 2. Joker ve İzin Jokeri her zaman görünür.
     function updateJokerRowVisibility() {
-        [3, 4, ...jokerExtraIds()].forEach(k => {
+        [3, 4].forEach(k => {
             const row = document.getElementById('jokerRow' + k);
             if (row) row.style.display = jokerIsEnabled(k) ? '' : 'none';
         });
         const btn = document.getElementById('btnAddJokerField');
-        if (btn) btn.style.display = ([2, 3, 4, ...jokerExtraIds()].some(k => !jokerIsEnabled(k)) || jokerExtraCount() < JOKER_EXTRA_MAX) ? '' : 'none';
+        if (btn) btn.style.display = ([2, 3, 4].some(k => !jokerIsEnabled(k)) || jokerExtraCount() < JOKER_EXTRA_MAX) ? '' : 'none';
     }
     function toggleJokerN(k) {
         const toggle = document.getElementById('joker' + k + 'Toggle'); if (!toggle) return;
@@ -4046,13 +4070,19 @@ function addNewWorkplaceUnit() {
     function nextFreeJokerSlot(createIfNeeded) {
         const k = [2, 3, 4, ...jokerExtraIds()].find(id => !jokerIsEnabled(id) || !jokerSelName(id));
         if (k) return k;
-        if (!createIfNeeded || jokerExtraCount() >= JOKER_EXTRA_MAX) return 0;
+        if (!createIfNeeded) return 0;
+        return createExtraJokerSlot();
+    }
+    function createExtraJokerSlot() {
+        if (jokerExtraCount() >= JOKER_EXTRA_MAX) return 0;
+        const k = 6 + jokerExtraCount();
+        jokerConfig['j' + k] = ''; jokerConfig['j' + k + 'Enabled'] = true;
         jokerConfig.extraCount = jokerExtraCount() + 1;
         ensureExtraJokerRows();
-        return 5 + jokerConfig.extraCount;
+        return k;
     }
     function addJokerField() {
-        const k = [2, 3, 4, ...jokerExtraIds()].find(id => !jokerIsEnabled(id)) || nextFreeJokerSlot(true);
+        const k = [2, 3, 4].find(id => !jokerIsEnabled(id)) || createExtraJokerSlot();
         if (!k) { showModernAlert('Uyarı', 'En fazla ' + (4 + JOKER_EXTRA_MAX) + ' Joker (İzin Jokeri hariç) eklenebilir.'); return; }
         const t = document.getElementById('joker' + k + 'Toggle'); if (!t) return;
         t.checked = true; toggleJokerN(k);
@@ -4060,8 +4090,14 @@ function addNewWorkplaceUnit() {
         const sel = document.getElementById('joker' + k + 'Select'); if (sel) { try { sel.focus(); } catch (e) {} }
     }
     function removeJokerField(k) {
+        k = +k;
         const sel = document.getElementById('joker' + k + 'Select'), t = document.getElementById('joker' + k + 'Toggle');
-        const go = () => { if (sel) sel.value = ''; if (t) t.checked = false; toggleJokerN(k); calculateJokerSchedule(); saveData(); renderWorkplaceGrid(); };
+        const go = () => {
+            if (k >= 6) deleteExtraJokerSlot(k);                 // ek Joker: alan tamamen kalkar, sayı azalır
+            else { if (sel) sel.value = ''; if (t) t.checked = false; toggleJokerN(k); }
+            calculateJokerSchedule(); saveData(); renderWorkplaceGrid();
+            try { renderJokerServisLists(); } catch (e) {}
+        };
         if (sel && sel.value) confirmAction('Joker Kaldır', `${sel.value}, "${jokerLabel(k, true)}" görevinden çıkarılsın mı? Joker listesi yeniden hesaplanacaktır.`, go); else go();
     }
 
@@ -4090,6 +4126,7 @@ function addNewWorkplaceUnit() {
         const sel = document.getElementById('joker' + k + 'Select');
         if (!sel) return;
         if (name && ![...sel.options].some(o => o.value === name)) sel.add(new Option(name, name));
+        if (k >= 6 && !name) { deleteExtraJokerSlot(k); refreshAfterRosterChange(false); return; }
         sel.value = name || '';
         if (k >= 2) {
             const tog = document.getElementById('joker' + k + 'Toggle');
@@ -5918,6 +5955,7 @@ function deleteSpecialUnit(name) {
         const asisNames = docs.map(d => d.name);
         const opts = '<option value="">Seçiniz...</option>' + asisNames.map(m => `<option value="${escHtml(m)}">${escHtml(m)}</option>`).join(''); 
         
+        compactExtraJokers();
         ensureExtraJokerRows();
         jokerAllIds().map(k => 'joker' + k + 'Select').forEach(id => {
             const el = document.getElementById(id);
@@ -5942,7 +5980,7 @@ function deleteSpecialUnit(name) {
         if(document.getElementById('joker3Toggle')) { document.getElementById('joker3Toggle').checked = jokerConfig.j3Enabled || false; toggleJoker3(); }
         if(document.getElementById('joker4Toggle')) { document.getElementById('joker4Toggle').checked = jokerConfig.j4Enabled || false; toggleJoker4(); }
         if(document.getElementById('joker5Toggle')) { document.getElementById('joker5Toggle').checked = jokerConfig.j5Enabled || false; toggleJoker5(); }
-        jokerExtraIds().forEach(k => { const t = document.getElementById('joker' + k + 'Toggle'); if (t) { t.checked = !!jokerConfig['j' + k + 'Enabled']; toggleJokerN(k); } });
+        jokerExtraIds().forEach(k => { const t = document.getElementById('joker' + k + 'Toggle'); if (t) { t.checked = true; toggleJokerN(k); } });
         updateJokerRowVisibility();
         updateExclusion();
         jokerDomReady = true;
