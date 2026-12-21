@@ -15,8 +15,8 @@
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script defer src="vendor/supabase-js-2.45.4.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-<script defer src="config.js?v=20261222f"></script>
-<script defer src="cloud-core.js?v=20261222f"></script>
+<script defer src="config.js?v=20261222g"></script>
+<script defer src="cloud-core.js?v=20261222g"></script>
 <style>
   :root { --primary:#0f172a; --accent:#3b82f6; --ok:#16a34a; --err:#dc2626; --bg:#f1f5f9; --border:#e2e8f0; --muted:#64748b; }
   * { box-sizing: border-box; }
@@ -101,6 +101,8 @@
   /* Çıkış düğmesi sayfanın en altında, sağda; yanlışlıkla basılmasın diye üst düğmelerden ayrı */
   .logout-row { display:flex; justify-content:flex-end; margin-top:18px; }
   .logout-row .btn { width:auto; padding:8px 14px; font-size:.85rem; color:#b91c1c; border-color:#fecaca; }
+  /* İstenen aracı seçiliyken görünen not; diğer araçlarda yeri korunur ki düğmeler kaymasın */
+  .want-note { font-weight:800; color:#000; font-size:.9rem; margin:4px 0 2px; }
   .btn-del { background:#fff; color:#b91c1c; border:1px solid #fecaca; padding:6px 10px; font-size:.8rem; border-radius:8px; cursor:pointer; font-weight:700; }
   @media (max-width:520px) {
     .card { padding:14px; } main { margin:14px auto; padding:0 10px 30px; }
@@ -242,6 +244,7 @@
       <div id="mEditor" class="hidden">
         <label>Takvim (isteğe bağlı)</label>
         <div class="hint" style="margin-top:0">Önce aşağıdan bir renk seçin, sonra günlere dokunun. Parmağınızı/farenizi sürükleyerek birden çok günü boyayabilirsiniz.</div>
+        <div class="want-note" id="wantNote">Nöbet isteklerinde Kıdem önceliklidir</div>
         <div class="tools" id="calTools">
           <button type="button" class="tool t-wanted active" data-tool="wanted"><i class="fas fa-check"></i> İstenen</button>
           <button type="button" class="tool t-unwanted" data-tool="unwanted"><i class="fas fa-ban"></i> İstenmeyen</button>
@@ -567,6 +570,15 @@ document.addEventListener('DOMContentLoaded', function () {
       if (!n) { n = document.createElement('div'); n.id = 'mReqOff'; n.className = 'hint'; n.style.cssText = 'margin:6px 0 0;color:#64748b'; $('calTools').parentNode.insertBefore(n, $('calTools').nextSibling); }
       n.innerHTML = '<i class="fas fa-lock"></i> İstenen gün alımı şu anda kapalı. İstenmeyen gün, izin ve mesaj gönderebilirsiniz.';
     } else if (n) n.remove();
+    updateWantNote();
+  }
+  // "Nöbet isteklerinde Kıdem önceliklidir" notu yalnızca İstenen aracı seçiliyken görünür.
+  // Gizlenirken yeri boş kalır; böylece araç düğmeleri yer değiştirip yanlış düğmeye basılmaz.
+  // İstenen gün alımı kapalıysa not hiç yer kaplamaz.
+  function updateWantNote() {
+    var w = $('wantNote'); if (!w) return;
+    w.style.display = state.reqAllowed ? '' : 'none';
+    w.style.visibility = state.tool === 'wanted' ? 'visible' : 'hidden';
   }
   async function loadPeriod() {
     var pr = await client.from('request_periods').select('*').order('start_date', { ascending: false });
@@ -715,6 +727,7 @@ document.addEventListener('DOMContentLoaded', function () {
     b.addEventListener('click', function () {
       state.tool = b.getAttribute('data-tool');
       document.querySelectorAll('#calTools .tool').forEach(function (x) { x.classList.toggle('active', x === b); });
+      updateWantNote();
     });
   });
 
