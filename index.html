@@ -18,10 +18,10 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <!-- Supabase (merkezi tanımlar + Asistan İstek Mesajları). Bağlantı yoksa uygulama yerel kayıtlarla çalışmaya devam eder. -->
     <script defer src="vendor/supabase-js-2.45.4.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-    <script defer src="config.js?v=20261220a"></script>
-    <script defer src="cloud-core.js?v=20261220a"></script>
-    <script defer src="cloud-admin.js?v=20261220a"></script>
-    <script defer src="son-dakika.js?v=20261220a"></script>
+    <script defer src="config.js?v=20261221a"></script>
+    <script defer src="cloud-core.js?v=20261221a"></script>
+    <script defer src="cloud-admin.js?v=20261221a"></script>
+    <script defer src="son-dakika.js?v=20261221a"></script>
 
     <style>
 /* Becayiş Tablosunda Tarih Sütununu Genişletme */
@@ -7019,7 +7019,8 @@ displayJokerWarnings(jokerWarnings);
                         const ownerDoc = docs.find(d => d.name === ownerName);
                         const isOwnerResting = resting.includes(ownerName);
                         const isOwnerPermit = ownerDoc && ownerDoc.avail[dates[i].str] && Object.values(ownerDoc.avail[dates[i].str]).includes('permit');
-                        if(!isOwnerResting && !isOwnerPermit) errors.push(`<strong>${row.dateDisplay}</strong>: ${assign} asıl sorumlusu (${ownerName}) mesaide olduğu halde joker atandı.`);
+                        const isOwnerJokerAway = [1,2,3,4,5].some(k => k != jid && jNames[k] === ownerName && !["", " ", "-", "İzinli", "Nöbet Ertesi", assign].includes(row.assignments[k] || ""));
+                        if(!isOwnerResting && !isOwnerPermit && !isOwnerJokerAway) errors.push(`<strong>${row.dateDisplay}</strong>: ${assign} asıl sorumlusu (${ownerName}) mesaide olduğu halde joker atandı.`);
                     }
                 }
             });
@@ -8080,27 +8081,32 @@ function exportWorkplacesPNG() {
         return act;
     }
 
-    // Yoğun Bakım sorumlusu Joker olarak başka bir yere yazıldığında (otomatik ya da elle) o gün
-    // diğer Yoğun Bakım sorumlusu nöbet ertesi / izinli ya da o da Joker olarak başka yerdeyse Yoğun Bakım boş kalır.
-    // Liste düzenlemesi engellenmez; yalnızca kırmızı uyarı gösterilir.
+    // Birim sorumlusu Joker olarak başka bir yere yazıldığında (otomatik ya da elle) birimi boş kalabilir:
+    // - Yoğun Bakım: diğer Yoğun Bakım sorumlusu da nöbet ertesi / izinli ya da Joker olarak başka yerdeyse boş kalır.
+    // - Diğer özellikli birimler: sorumlusu Joker olarak başka yerdeyse ve o gün birime başka bir Joker yazılmamışsa boş kalır.
+    // Liste düzenlemesi ve boş bırakma engellenmez; yalnızca kırmızı uyarı gösterilir.
     function computeYbJokerWarnings() {
         const out = [];
         if (!Array.isArray(jokerSchedule) || !jokerSchedule.length || !Array.isArray(schedule) || !schedule.length || !Array.isArray(dates)) return out;
         const g = id => document.getElementById(id);
         const ownerOf = u => { const el = g('owner_' + u.replace(/\s+/g, '_')); return el ? el.value : ''; };
         const ybs = [...new Set([ownerOf('Yoğun Bakım 1'), ownerOf('Yoğun Bakım 2')].filter(Boolean))];
-        if (!ybs.length) return out;
+        const otherUnits = (Array.isArray(specialUnits) ? specialUnits : [])
+            .filter(u => u !== 'Yoğun Bakım 1' && u !== 'Yoğun Bakım 2')
+            .map(u => ({ u, owner: ownerOf(u) })).filter(x => x.owner);
+        if (!ybs.length && !otherUnits.length) return out;
         const slots = [1, 2, 3, 4, 5].map(id => {
             const sel = g('joker' + id + 'Select'), tg = g('joker' + id + 'Toggle');
             return { id, name: sel ? sel.value : '', en: id === 1 ? true : !!(tg && tg.checked) };
         }).filter(x => x.en && x.name);
+        if (!slots.length) return out;
         const label = id => id === 5 ? 'İzin Jokeri' : id + '. Joker';
-        const idle = ['', ' ', '-', 'İzinli', 'Nöbet Ertesi', 'Yoğun Bakım'];
+        const idle = ['', ' ', '-', 'İzinli', 'Nöbet Ertesi'];
         const e = v => (typeof escHtml === 'function' ? escHtml(v) : String(v));
         const prevVals = (jokerConfig && jokerConfig.prevDuty) || { d1: {} };
         jokerSchedule.forEach((row, i) => {
             if (!row || row.isW || !dates[i] || !row.assignments) return;
-            if (Object.values(row.assignments).some(v => v === 'Yoğun Bakım')) return; // bir joker Yoğun Bakıma yazılmışsa boş değil
+            const assigned = Object.values(row.assignments);
             const resting = [];
             if (i > 0) { if (schedule[i - 1] && schedule[i - 1].assign) [...activePlaces, 'Refakatçi'].forEach(p => { const a = schedule[i - 1].assign[p]; if (a) resting.push(a.name); }); }
             else { const d1 = prevVals.d1 || {}; for (let p in d1) resting.push(d1[p]); }
@@ -8110,14 +8116,30 @@ function exportWorkplacesPNG() {
                 if (resting.includes(n)) return 'nöbet ertesi';
                 return '';
             };
-            const jokerAway = n => { const sl = slots.find(x => x.name === n && !idle.includes(row.assignments[x.id] || '')); return sl ? { id: sl.id, place: row.assignments[sl.id] } : null; };
-            const info = ybs.map(n => ({ n, st: status(n), j: jokerAway(n) }));
-            if (!info.some(x => x.j && !x.st)) return;   // Yoğun Bakımcı jokere çekilmemiş
-            if (!info.every(x => x.st || x.j)) return;    // diğer Yoğun Bakımcı mesaide
-            const parts = info.filter(x => x.j && !x.st).map(x => `<strong>${e(x.n)}</strong> ${label(x.j.id)} olarak <strong>${e(x.j.place)}</strong> alanında çalışıyor`)
-                .concat(info.filter(x => x.st).map(x => `<strong>${e(x.n)}</strong> ${x.st}`));
-            if (ybs.length < 2) parts.push('ikinci Yoğun Bakım sorumlusu seçilmemiş');
-            out.push(`<strong>${row.dateDisplay}</strong>: ${parts.join(', ')}; bu yüzden ${row.dateDisplay} günü Yoğun Bakım boş kaldı.`);
+            // Kişi Joker olarak kendi biriminden başka bir yere yazılmış mı?
+            const jokerAway = (n, ownPlace) => {
+                const sl = slots.find(x => x.name === n && !idle.includes(row.assignments[x.id] || '') && row.assignments[x.id] !== ownPlace);
+                return sl ? { id: sl.id, place: row.assignments[sl.id] } : null;
+            };
+
+            // Yoğun Bakım (kendi kuralı)
+            if (ybs.length && !assigned.includes('Yoğun Bakım')) {
+                const info = ybs.map(n => ({ n, st: status(n), j: jokerAway(n, 'Yoğun Bakım') }));
+                if (info.some(x => x.j && !x.st) && info.every(x => x.st || x.j)) {
+                    const parts = info.filter(x => x.j && !x.st).map(x => `<strong>${e(x.n)}</strong> ${label(x.j.id)} olarak <strong>${e(x.j.place)}</strong> alanında çalışıyor`)
+                        .concat(info.filter(x => x.st).map(x => `<strong>${e(x.n)}</strong> ${x.st}`));
+                    if (ybs.length < 2) parts.push('ikinci Yoğun Bakım sorumlusu seçilmemiş');
+                    out.push(`<strong>${row.dateDisplay}</strong>: ${parts.join(', ')}; bu yüzden ${row.dateDisplay} günü Yoğun Bakım boş kaldı.`);
+                }
+            }
+
+            // Diğer özellikli birimler
+            otherUnits.forEach(({ u, owner }) => {
+                if (assigned.includes(u)) return;   // birime bir Joker yazılmış
+                if (status(owner)) return;          // izin / nöbet ertesi: Kritik Joker Uyarıları'nda zaten gösterilir
+                const j = jokerAway(owner, u); if (!j) return;
+                out.push(`<strong>${row.dateDisplay}</strong>: <strong>${e(owner)}</strong> (${e(u)} sorumlusu) ${label(j.id)} olarak <strong>${e(j.place)}</strong> alanında çalışıyor; bu yüzden ${row.dateDisplay} günü ${e(u)} boş kaldı.`);
+            });
         });
         return out;
     }
@@ -8125,7 +8147,7 @@ function exportWorkplacesPNG() {
     function refreshYbJokerWarnings() {
         let list = [];
         try { list = computeYbJokerWarnings(); } catch (err) { console.error('Yoğun Bakım joker kontrolü', err); }
-        const html = list.length ? `<div style="font-weight:bold; margin-bottom:5px;"><i class="fas fa-exclamation-circle"></i> Yoğun Bakım Boş Kalan Günler:</div><ul>${list.map(x => `<li>${x}</li>`).join('')}</ul>` : '';
+        const html = list.length ? `<div style="font-weight:bold; margin-bottom:5px;"><i class="fas fa-exclamation-circle"></i> Joker Nedeniyle Boş Kalan Birimler:</div><ul>${list.map(x => `<li>${x}</li>`).join('')}</ul>` : '';
         ['ybJokerWarnBox', 'finalYbJokerWarnBox'].forEach(id => {
             const b = document.getElementById(id); if (!b) return;
             b.innerHTML = html; b.style.display = list.length ? 'block' : 'none';
