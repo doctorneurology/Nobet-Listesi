@@ -18,10 +18,10 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <!-- Supabase (merkezi tanımlar + Asistan İstek Mesajları). Bağlantı yoksa uygulama yerel kayıtlarla çalışmaya devam eder. -->
     <script defer src="vendor/supabase-js-2.45.4.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-    <script defer src="config.js?v=20261221a"></script>
-    <script defer src="cloud-core.js?v=20261221a"></script>
-    <script defer src="cloud-admin.js?v=20261221a"></script>
-    <script defer src="son-dakika.js?v=20261221a"></script>
+    <script defer src="config.js?v=20261222a"></script>
+    <script defer src="cloud-core.js?v=20261222a"></script>
+    <script defer src="cloud-admin.js?v=20261222a"></script>
+    <script defer src="son-dakika.js?v=20261222a"></script>
 
     <style>
 /* Becayiş Tablosunda Tarih Sütununu Genişletme */
@@ -433,6 +433,11 @@
         .yb-joker-warn { display:none; background:#fef2f2; color:#991b1b; border:1px solid #fecaca; border-left:5px solid #dc2626; padding:12px 15px; border-radius:8px; margin:12px 0; font-size:0.9rem; }
         .yb-joker-warn ul { margin:5px 0 0 20px; padding:0; }
         .yb-joker-warn li { margin-bottom:4px; }
+        #jokerSelectionCard .joker-opt-toggle { display:none; }
+        .joker-row-remove { margin-left:auto; background:transparent; border:none; color:#94a3b8; cursor:pointer; padding:2px 6px; border-radius:6px; font-size:0.9rem; }
+        .joker-row-remove:hover { color:#dc2626; background:#fef2f2; }
+        .btn-add-joker { background:#16a34a; color:#fff; width:100%; justify-content:center; margin:2px 0 12px 0; padding:8px 12px; font-size:0.88rem; }
+        .btn-add-joker:hover { background:#15803d; }
         .joker-count-toggle-bar { display:flex; justify-content:flex-start; margin:6px 0 12px 0; }
         .export-note-bar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px; }
         .btn-export-note { background:#d97706; color:#fff; }
@@ -1362,20 +1367,24 @@ div[id*="becayis"] .modal-content {
                     </div>
                     <select id="joker2Select" class="hidden-el" onchange="updateExclusion(); calculateJokerSchedule(); saveData(); renderWorkplaceGrid();"></select>
                 </div>
-                 <div style="margin-bottom:10px;">
+                 <div class="joker-opt-row" id="jokerRow3" style="margin-bottom:10px;">
                     <div style="display:flex; align-items:center; gap:8px; margin-bottom:5px;">
-                        <input type="checkbox" id="joker3Toggle" onchange="toggleJoker3(); calculateJokerSchedule(); saveData(); renderWorkplaceGrid();" style="width:auto; margin:0;">
+                        <input type="checkbox" id="joker3Toggle" class="joker-opt-toggle" onchange="toggleJoker3(); calculateJokerSchedule(); saveData(); renderWorkplaceGrid();" style="width:auto; margin:0;">
                         <label for="joker3Toggle" style="font-size:0.85rem; font-weight:bold; cursor:pointer">3. Joker</label>
+                        <button type="button" class="joker-row-remove" title="Bu Jokeri kaldır" onclick="removeJokerField(3)"><i class="fas fa-times"></i></button>
                     </div>
                     <select id="joker3Select" class="hidden-el" onchange="updateExclusion(); calculateJokerSchedule(); saveData(); renderWorkplaceGrid();"></select>
                 </div>
-                 <div style="margin-bottom:10px;">
+                 <div class="joker-opt-row" id="jokerRow4" style="margin-bottom:10px;">
                     <div style="display:flex; align-items:center; gap:8px; margin-bottom:5px;">
-                        <input type="checkbox" id="joker4Toggle" onchange="toggleJoker4(); calculateJokerSchedule(); saveData(); renderWorkplaceGrid();" style="width:auto; margin:0;">
+                        <input type="checkbox" id="joker4Toggle" class="joker-opt-toggle" onchange="toggleJoker4(); calculateJokerSchedule(); saveData(); renderWorkplaceGrid();" style="width:auto; margin:0;">
                         <label for="joker4Toggle" style="font-size:0.85rem; font-weight:bold; cursor:pointer">4. Joker</label>
+                        <button type="button" class="joker-row-remove" title="Bu Jokeri kaldır" onclick="removeJokerField(4)"><i class="fas fa-times"></i></button>
                     </div>
                     <select id="joker4Select" class="hidden-el" onchange="updateExclusion(); calculateJokerSchedule(); saveData(); renderWorkplaceGrid();"></select>
                 </div>
+                <div id="jokerExtraRows"></div>
+                <button type="button" id="btnAddJokerField" class="btn btn-add-joker" onclick="addJokerField()"><i class="fas fa-plus"></i> Joker Ekle</button>
                  <div>
                     <div style="display:flex; align-items:center; gap:8px; margin-bottom:5px;">
                         <input type="checkbox" id="joker5Toggle" onchange="toggleJoker5(); calculateJokerSchedule(); saveData(); renderWorkplaceGrid();" style="width:auto; margin:0;">
@@ -1471,7 +1480,7 @@ div[id*="becayis"] .modal-content {
                 <div class="roster-list" id="jokerRosterList"></div>
                 <div class="roster-add">
                     <select id="jokerRosterAddSelect" class="joker-select"></select>
-                    <select id="jokerRosterSlotSelect" class="joker-select" style="flex:0 1 150px;"></select>
+                    <select id="jokerRosterSlotSelect" class="joker-select" style="flex:0 1 150px;" onchange="this.dataset.userPicked='1'"></select>
                     <button type="button" class="btn btn-success btn-sm" onclick="addJokerRosterPerson()"><i class="fas fa-plus"></i> Ekle</button>
                 </div>
                 <div class="roster-note" id="jokerRosterRuleNote" style="margin:8px 0 0 0;">"Tek çalışma alanı" açık: başka birimde görevli asistanlar bu listede görünmez.</div>
@@ -2372,7 +2381,10 @@ window.addEventListener('DOMContentLoaded', () => {
     // Supabase'teki "app_rules" ayarı ile eşleşir; uygulama ekranından veya Admin Paneli'nden değiştirilebilir.
     window.__nobetCurrentRules = function () {
         const j = k => { const el = document.getElementById('joker' + k + 'Toggle'); return el ? !!el.checked : !!(jokerConfig && jokerConfig['j' + k + 'Enabled']); };
-        return { duty_places: activePlaces.slice(), jokers: { j2: j(2), j3: j(3), j4: j(4), j5: j(5) } };
+        const jokers = { j2: j(2), j3: j(3), j4: j(4), j5: j(5) };
+        const nx = jokerExtraCount();
+        if (nx) { jokers.extra = nx; jokerExtraIds().forEach(k => { jokers['j' + k] = j(k); }); }
+        return { duty_places: activePlaces.slice(), jokers };
     };
     // Uzaktan gelen ayarı uygular; uygulamanın kendi ekranlarındaki işlemlerle aynı etkiyi yapar.
     window.__nobetApplyRules = function (rules) {
@@ -2396,11 +2408,16 @@ window.addEventListener('DOMContentLoaded', () => {
             }
         }
         if (rules.jokers) {
-            [2, 3, 4, 5].forEach(k => {
+            const nx = Math.max(0, Math.min(JOKER_EXTRA_MAX, parseInt(rules.jokers.extra, 10) || 0));
+            if (nx > jokerExtraCount()) {
+                for (let k = 6 + jokerExtraCount(); k <= 5 + nx; k++) if (jokerConfig['j' + k + 'Enabled'] === undefined) jokerConfig['j' + k + 'Enabled'] = !!rules.jokers['j' + k];
+                jokerConfig.extraCount = nx; ensureExtraJokerRows(); jokersChanged = true;
+            }
+            [2, 3, 4, 5, ...jokerExtraIds()].forEach(k => {
                 if (rules.jokers['j' + k] === undefined) return;
                 const v = !!rules.jokers['j' + k];
                 const el = document.getElementById('joker' + k + 'Toggle');
-                if (el && el.checked !== v) { el.checked = v; try { window['toggleJoker' + k](); } catch (e) {} jokersChanged = true; }
+                if (el && el.checked !== v) { el.checked = v; try { toggleJokerN(k); } catch (e) {} jokersChanged = true; }
                 if (jokerConfig) jokerConfig['j' + k + 'Enabled'] = v;
             });
             if (jokersChanged) { try { calculateJokerSchedule(); renderWorkplaceGrid(); } catch (e) { console.warn(e); } }
@@ -2666,10 +2683,19 @@ let extraServisAssignments = {}; // { "2026-07-01": ["Ahmet Yılmaz","Ayşe Kaya
             else if (jokerConfig && jokerConfig.owners && jokerConfig.owners[u]) data.jokerConfig.owners[u] = jokerConfig.owners[u];
         });
 
+        // Ek Jokerler (5., 6. ... Joker)
+        data.jokerConfig.extraCount = jokerExtraCount();
+        jokerExtraIds().forEach(k => {
+            const sel = document.getElementById('joker' + k + 'Select'), tg = document.getElementById('joker' + k + 'Toggle');
+            data.jokerConfig['j' + k] = sel ? sel.value : (jokerConfig['j' + k] || '');
+            data.jokerConfig['j' + k + 'Enabled'] = tg ? !!tg.checked : !!jokerConfig['j' + k + 'Enabled'];
+        });
+
         jokerConfig.owners = data.jokerConfig.owners;
         jokerConfig.prevDuty = data.jokerConfig.prevDuty;
         if (jokerDomReady) {   // Joker seçimleri ve anahtarları da bellekteki ayara yazılır (adımlar arası gezinmede sıfırlanmasın)
             ['j1', 'j2', 'j3', 'j4', 'j5', 'j2Enabled', 'j3Enabled', 'j4Enabled', 'j5Enabled'].forEach(k => { jokerConfig[k] = data.jokerConfig[k]; });
+            jokerExtraIds().forEach(k => { jokerConfig['j' + k] = data.jokerConfig['j' + k]; jokerConfig['j' + k + 'Enabled'] = data.jokerConfig['j' + k + 'Enabled']; });
         }
 
         let localSaved = false;
@@ -3969,10 +3995,79 @@ function addNewWorkplaceUnit() {
     // Bu listeler "Çalışma Yerleri" sayfasındaki birim sorumlusu / Joker / Servis görev yeri seçimleriyle AYNI veriyi kullanır;
     // birinde yapılan ekleme-çıkarma diğerine, Servis-aktif sayacına ve Joker hesabına anında yansır.
     const JOKER_SLOT_LABELS = { 1: '1. Joker (Servis)', 2: '2. Joker', 3: '3. Joker', 4: '4. Joker', 5: 'İzin Jokeri' };
+    // Ek Jokerler: iç numarası 6, 7, ... olanlar ekranda 5., 6., ... Joker olarak görünür (5 = İzin Jokeri; eski kayıtlar bozulmasın diye).
+    var JOKER_EXTRA_MAX = 7;
+    function jokerExtraCount() { return Math.max(0, Math.min(JOKER_EXTRA_MAX || 7, parseInt(jokerConfig && jokerConfig.extraCount, 10) || 0)); }
+    function jokerExtraIds() { const a = []; for (let i = 0; i < jokerExtraCount(); i++) a.push(6 + i); return a; }
+    function jokerAllIds() { return [1, 2, 3, 4, ...jokerExtraIds(), 5]; }   // İzin Jokeri en sonda
+    function jokerLabel(id, long) { id = +id; if (id === 1) return long ? '1. Joker (Servis)' : '1. Joker'; if (id === 5) return 'İzin Jokeri'; return (id >= 6 ? id - 1 : id) + '. Joker'; }
+    function jokerSelName(id) { const el = document.getElementById('joker' + id + 'Select'); return el ? (el.value || '') : ((jokerConfig && jokerConfig['j' + id]) || ''); }
+    function jokerIsEnabled(id) { if (+id === 1) return true; const el = document.getElementById('joker' + id + 'Toggle'); return el ? !!el.checked : !!(jokerConfig && jokerConfig['j' + id + 'Enabled']); }
+    function jokerOptionsHtml() { return '<option value="">Seçiniz...</option>' + docs.map(d => `<option value="${escHtml(d.name)}">${escHtml(d.name)}</option>`).join(''); }
+    // 3. Çalışma Yerleri: ek Joker satırlarını oluşturur (yoksa)
+    function ensureExtraJokerRows() {
+        const box = document.getElementById('jokerExtraRows'); if (!box) return;
+        jokerExtraIds().forEach(k => {
+            if (document.getElementById('jokerRow' + k)) return;
+            const row = document.createElement('div');
+            row.className = 'joker-opt-row'; row.id = 'jokerRow' + k; row.style.marginBottom = '10px';
+            row.innerHTML = `<div style="display:flex; align-items:center; gap:8px; margin-bottom:5px;">
+                    <input type="checkbox" id="joker${k}Toggle" class="joker-opt-toggle" onchange="toggleJokerN(${k}); calculateJokerSchedule(); saveData(); renderWorkplaceGrid();" style="width:auto; margin:0;">
+                    <label for="joker${k}Toggle" style="font-size:0.85rem; font-weight:bold; cursor:pointer">${jokerLabel(k)}</label>
+                    <button type="button" class="joker-row-remove" title="Bu Jokeri kaldır" onclick="removeJokerField(${k})"><i class="fas fa-times"></i></button>
+                </div>
+                <select id="joker${k}Select" class="hidden-el" onchange="updateExclusion(); calculateJokerSchedule(); saveData(); renderWorkplaceGrid();"></select>`;
+            box.appendChild(row);
+            const sel = document.getElementById('joker' + k + 'Select');
+            sel.innerHTML = jokerOptionsHtml();
+            const prev = jokerConfig['j' + k];
+            if (prev && docs.some(d => d.name === prev)) sel.value = prev;
+            document.getElementById('joker' + k + 'Toggle').checked = !!jokerConfig['j' + k + 'Enabled'];
+            toggleJokerN(k);
+        });
+    }
+    // 3., 4. ve ek Joker satırları yalnızca açıkken görünür; 1., 2. Joker ve İzin Jokeri her zaman görünür.
+    function updateJokerRowVisibility() {
+        [3, 4, ...jokerExtraIds()].forEach(k => {
+            const row = document.getElementById('jokerRow' + k);
+            if (row) row.style.display = jokerIsEnabled(k) ? '' : 'none';
+        });
+        const btn = document.getElementById('btnAddJokerField');
+        if (btn) btn.style.display = ([2, 3, 4, ...jokerExtraIds()].some(k => !jokerIsEnabled(k)) || jokerExtraCount() < JOKER_EXTRA_MAX) ? '' : 'none';
+    }
+    function toggleJokerN(k) {
+        const toggle = document.getElementById('joker' + k + 'Toggle'); if (!toggle) return;
+        const sel = document.getElementById('joker' + k + 'Select'); if (sel) sel.classList.toggle('hidden-el', !toggle.checked);
+        if (jokerConfig) jokerConfig['j' + k + 'Enabled'] = !!toggle.checked;
+        updateJokerRowVisibility();
+        updateExclusion();
+    }
+    // Sıradaki boş Joker alanı (2., 3., 4., sonra 5., 6. ...); hepsi açıksa yeni ek Joker alanı açılır.
+    function nextFreeJokerSlot(createIfNeeded) {
+        const k = [2, 3, 4, ...jokerExtraIds()].find(id => !jokerIsEnabled(id) || !jokerSelName(id));
+        if (k) return k;
+        if (!createIfNeeded || jokerExtraCount() >= JOKER_EXTRA_MAX) return 0;
+        jokerConfig.extraCount = jokerExtraCount() + 1;
+        ensureExtraJokerRows();
+        return 5 + jokerConfig.extraCount;
+    }
+    function addJokerField() {
+        const k = [2, 3, 4, ...jokerExtraIds()].find(id => !jokerIsEnabled(id)) || nextFreeJokerSlot(true);
+        if (!k) { showModernAlert('Uyarı', 'En fazla ' + (4 + JOKER_EXTRA_MAX) + ' Joker (İzin Jokeri hariç) eklenebilir.'); return; }
+        const t = document.getElementById('joker' + k + 'Toggle'); if (!t) return;
+        t.checked = true; toggleJokerN(k);
+        calculateJokerSchedule(); saveData(); renderWorkplaceGrid();
+        const sel = document.getElementById('joker' + k + 'Select'); if (sel) { try { sel.focus(); } catch (e) {} }
+    }
+    function removeJokerField(k) {
+        const sel = document.getElementById('joker' + k + 'Select'), t = document.getElementById('joker' + k + 'Toggle');
+        const go = () => { if (sel) sel.value = ''; if (t) t.checked = false; toggleJokerN(k); calculateJokerSchedule(); saveData(); renderWorkplaceGrid(); };
+        if (sel && sel.value) confirmAction('Joker Kaldır', `${sel.value}, "${jokerLabel(k, true)}" görevinden çıkarılsın mı? Joker listesi yeniden hesaplanacaktır.`, go); else go();
+    }
 
     function getJokerSlotState() {
         const slots = [];
-        for (let k = 1; k <= 5; k++) {
+        for (const k of jokerAllIds()) {
             const sel = document.getElementById('joker' + k + 'Select');
             const tog = k === 1 ? null : document.getElementById('joker' + k + 'Toggle');
             const name = sel ? (sel.value || '') : '';
@@ -3999,8 +4094,7 @@ function addNewWorkplaceUnit() {
         if (k >= 2) {
             const tog = document.getElementById('joker' + k + 'Toggle');
             if (tog) tog.checked = !!name;
-            const toggler = { 2: toggleJoker2, 3: toggleJoker3, 4: toggleJoker4, 5: toggleJoker5 }[k];
-            if (toggler) toggler();
+            toggleJokerN(k);
         }
         refreshAfterRosterChange(false);
     }
@@ -4009,9 +4103,10 @@ function addNewWorkplaceUnit() {
         const nameSel = document.getElementById('jokerRosterAddSelect');
         const slotSel = document.getElementById('jokerRosterSlotSelect');
         const name = nameSel ? nameSel.value : '';
-        const k = slotSel ? parseInt(slotSel.value, 10) : 0;
-        if (!k) { showModernAlert("Uyarı", "Tüm joker alanları dolu. Yeni joker eklemek için önce bir jokeri çıkarın."); return; }
         if (!name) { showModernAlert("Uyarı", "Lütfen eklenecek asistanı seçin."); return; }
+        let k = slotSel ? (slotSel.value === 'new' ? nextFreeJokerSlot(true) : parseInt(slotSel.value, 10)) : 0;
+        if (!k) { showModernAlert("Uyarı", "Tüm joker alanları dolu. Yeni joker eklemek için önce bir jokeri çıkarın."); return; }
+        if (slotSel) delete slotSel.dataset.userPicked;   // sonraki eklemede sıra yine otomatik önerilir
         setJokerSlot(k, name);
     }
 
@@ -4019,7 +4114,7 @@ function addNewWorkplaceUnit() {
         const sel = document.getElementById('joker' + k + 'Select');
         const name = sel ? sel.value : '';
         if (!name) return;
-        confirmAction('Joker Çıkar', `${name}, "${JOKER_SLOT_LABELS[k]}" görevinden çıkarılsın mı? Joker listesi yeniden hesaplanacaktır.`, () => setJokerSlot(k, ''));
+        confirmAction('Joker Çıkar', `${name}, "${jokerLabel(k, true)}" görevinden çıkarılsın mı? Joker listesi yeniden hesaplanacaktır.`, () => setJokerSlot(k, ''));
     }
 
     function addServisRosterPerson(name) {
@@ -4101,7 +4196,7 @@ function addNewWorkplaceUnit() {
         slots.forEach(s => {
             if (s.active) {
                 const row = mk('div', 'roster-row');
-                row.appendChild(mk('span', 'roster-slot', JOKER_SLOT_LABELS[s.k]));
+                row.appendChild(mk('span', 'roster-slot', jokerLabel(s.k, true)));
                 const nm = mk('span', 'roster-name', s.name); nm.title = s.name; row.appendChild(nm);
                 const rm = mk('button', 'roster-remove'); rm.type = 'button'; rm.title = 'Jokerlikten çıkar'; rm.innerHTML = '<i class="fas fa-times"></i>';
                 rm.addEventListener('click', () => removeJokerRosterPerson(s.k));
@@ -4109,7 +4204,7 @@ function addNewWorkplaceUnit() {
                 rightEl.appendChild(row);
             } else {
                 const row = mk('div', 'roster-row is-empty');
-                row.appendChild(mk('span', 'roster-slot', JOKER_SLOT_LABELS[s.k]));
+                row.appendChild(mk('span', 'roster-slot', jokerLabel(s.k, true)));
                 row.appendChild(mk('span', 'roster-name', 'boş'));
                 rightEl.appendChild(row);
             }
@@ -4132,12 +4227,19 @@ function addNewWorkplaceUnit() {
             available.forEach(n => { const o = document.createElement('option'); o.value = n; o.textContent = n; nameSel.appendChild(o); });
             if (prevName && available.includes(prevName)) nameSel.value = prevName;
             const emptySlots = slots.filter(s => !s.active);
+            const canGrow = jokerExtraCount() < JOKER_EXTRA_MAX;
             slotSel.innerHTML = '';
-            emptySlots.forEach(s => { const o = document.createElement('option'); o.value = String(s.k); o.textContent = JOKER_SLOT_LABELS[s.k]; slotSel.appendChild(o); });
-            if (emptySlots.length === 0) { const o = document.createElement('option'); o.value = ''; o.textContent = 'Tüm alanlar dolu'; slotSel.appendChild(o); }
-            else if (prevSlot && emptySlots.some(s => String(s.k) === prevSlot)) slotSel.value = prevSlot;
-            slotSel.disabled = emptySlots.length === 0;
-            nameSel.disabled = emptySlots.length === 0;
+            const addOpt = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; slotSel.appendChild(o); };
+            emptySlots.filter(s => s.k !== 5).forEach(s => addOpt(String(s.k), jokerLabel(s.k, true)));
+            if (canGrow) addOpt('new', jokerLabel(6 + jokerExtraCount()) + ' (yeni)');
+            if (emptySlots.some(s => s.k === 5)) addOpt('5', jokerLabel(5));
+            if (!slotSel.options.length) addOpt('', 'Tüm alanlar dolu');
+            // Varsayılan: sıradaki ilk boş Joker; kullanıcı elle başka sıra seçtiyse o korunur
+            const userPicked = slotSel.dataset.userPicked === '1' && prevSlot && [...slotSel.options].some(o => o.value === prevSlot);
+            slotSel.value = userPicked ? prevSlot : (slotSel.options[0] ? slotSel.options[0].value : '');
+            if (!userPicked) delete slotSel.dataset.userPicked;
+            slotSel.disabled = !slotSel.value;
+            nameSel.disabled = !slotSel.value;
         }
         const note = document.getElementById('jokerRosterRuleNote');
         if (note) note.style.display = singleWorkplaceAssignmentRule ? 'block' : 'none';
@@ -5816,7 +5918,8 @@ function deleteSpecialUnit(name) {
         const asisNames = docs.map(d => d.name);
         const opts = '<option value="">Seçiniz...</option>' + asisNames.map(m => `<option value="${escHtml(m)}">${escHtml(m)}</option>`).join(''); 
         
-        ['joker1Select', 'joker2Select', 'joker3Select', 'joker4Select', 'joker5Select'].forEach(id => {
+        ensureExtraJokerRows();
+        jokerAllIds().map(k => 'joker' + k + 'Select').forEach(id => {
             const el = document.getElementById(id);
             if(el) {
                 const prev = el.value || jokerConfig['j' + id.replace(/\D/g, '')];   // 'joker1Select' -> jokerConfig.j1
@@ -5839,23 +5942,23 @@ function deleteSpecialUnit(name) {
         if(document.getElementById('joker3Toggle')) { document.getElementById('joker3Toggle').checked = jokerConfig.j3Enabled || false; toggleJoker3(); }
         if(document.getElementById('joker4Toggle')) { document.getElementById('joker4Toggle').checked = jokerConfig.j4Enabled || false; toggleJoker4(); }
         if(document.getElementById('joker5Toggle')) { document.getElementById('joker5Toggle').checked = jokerConfig.j5Enabled || false; toggleJoker5(); }
+        jokerExtraIds().forEach(k => { const t = document.getElementById('joker' + k + 'Toggle'); if (t) { t.checked = !!jokerConfig['j' + k + 'Enabled']; toggleJokerN(k); } });
+        updateJokerRowVisibility();
         updateExclusion();
         jokerDomReady = true;
     }
     
-    function toggleJoker2() { const toggle = document.getElementById('joker2Toggle'); if(!toggle) return; const sel = document.getElementById('joker2Select'); if(sel) sel.classList.toggle('hidden-el', !toggle.checked); updateExclusion(); }
-    function toggleJoker3() { const toggle = document.getElementById('joker3Toggle'); if(!toggle) return; const sel = document.getElementById('joker3Select'); if(sel) sel.classList.toggle('hidden-el', !toggle.checked); updateExclusion(); }
-    function toggleJoker4() { const toggle = document.getElementById('joker4Toggle'); if(!toggle) return; const sel = document.getElementById('joker4Select'); if(sel) sel.classList.toggle('hidden-el', !toggle.checked); updateExclusion(); }
-    function toggleJoker5() { const toggle = document.getElementById('joker5Toggle'); if(!toggle) return; const sel = document.getElementById('joker5Select'); if(sel) sel.classList.toggle('hidden-el', !toggle.checked); updateExclusion(); }
+    function toggleJoker2() { toggleJokerN(2); }
+    function toggleJoker3() { toggleJokerN(3); }
+    function toggleJoker4() { toggleJokerN(4); }
+    function toggleJoker5() { toggleJokerN(5); }
     
     function getSingleAssignmentControls() {
         const controls = [];
-        const jokerIds = ['joker1Select', 'joker2Select', 'joker3Select', 'joker4Select', 'joker5Select'];
-        jokerIds.forEach((id, index) => {
-            const el = document.getElementById(id);
+        jokerAllIds().forEach(k => {
+            const el = document.getElementById('joker' + k + 'Select');
             if (!el) return;
-            const enabled = index === 0 || !!document.getElementById(`joker${index + 1}Toggle`)?.checked;
-            controls.push({ el, type: 'joker', unit: `Joker ${index + 1}`, enabled });
+            controls.push({ el, type: 'joker', unit: jokerLabel(k), enabled: jokerIsEnabled(k) });
         });
 
         (Array.isArray(specialUnits) ? specialUnits : []).forEach(unit => {
@@ -6244,7 +6347,7 @@ function getServisAktifJokerRolMap() {
     const aktifJokerler = (typeof getActiveJokersWithTasks === 'function') ? getActiveJokersWithTasks(false) : [];
     aktifJokerler.forEach(j => {
         if (j && j.name && !roller[j.name]) {
-            roller[j.name] = j.id === 5 ? 'İzin Jokeri' : `${j.id}. Joker`;
+            roller[j.name] = jokerLabel(j.id);
         }
     });
     return roller;
@@ -6292,7 +6395,7 @@ function isServisAktifJokerleBaskaYereCekildi(name, gunIndex) {
     const row = jokerSchedule && jokerSchedule[gunIndex];
     if (!row || !row.assignments) return false;
 
-    for (let jokerId = 1; jokerId <= 5; jokerId++) {
+    for (const jokerId of jokerAllIds()) {
         const el = document.getElementById(`joker${jokerId}Select`);
         const jokerName = el ? el.value : "";
         if (!jokerName || jokerName !== name) continue;
@@ -6843,11 +6946,11 @@ function hesaplaVeGuncelleServisAktifSayilari() {
             jokerSchedule = []; jokerWarnings = [];
             const prevVals = jokerConfig.prevDuty || { d1:{}, d2:{} };
             for(let i = 0; i < dates.length; i++) {
-                const today = dates[i]; let rowData = { dateDisplay: today.full, assignments: { 1:"", 2:"", 3:"", 4:"", 5:"" }, isResting: {}, isPermit: {}, isW: today.isW };
+                const today = dates[i]; let rowData = { dateDisplay: today.full, assignments: Object.fromEntries(jokerAllIds().map(k => [k, ""])), isResting: {}, isPermit: {}, isW: today.isW };
                 if(!today.isW) {
                     let resting = []; if(i > 0) { [...activePlaces, "Refakatçi"].forEach(p => { if(schedule[i-1].assign[p]) resting.push(schedule[i-1].assign[p].name); }); } else { for(let p in prevVals.d1) resting.push(prevVals.d1[p]); }
-                    [1,2,3,4,5].forEach(jid => {
-                        let name = (jid===1?j1:(jid===2?j2:(jid===3?j3:(jid===4?j4:j5))));
+                    jokerAllIds().forEach(jid => {
+                        let name = jokerSelName(jid);
                         // Seçili isim personel listesinde yoksa bu Joker için görev üretme.
                         if (!name || !docs.some(x => x.name === name)) return;
                         if(resting.includes(name)) { rowData.isResting[jid]=true; rowData.assignments[jid]="Nöbet Ertesi"; }
@@ -6880,6 +6983,7 @@ function hesaplaVeGuncelleServisAktifSayilari() {
                     if(j2e && isValidJokerName(j2) && !rowData.isResting[2] && !rowData.isPermit[2] && rowData.assignments[2] === "") if(pool.length > 0) rowData.assignments[2]=pool.shift().u;
                     if(j3e && isValidJokerName(j3) && !rowData.isResting[3] && !rowData.isPermit[3] && rowData.assignments[3] === "") if(pool.length > 0) rowData.assignments[3]=pool.shift().u;
                     if(j4e && isValidJokerName(j4) && !rowData.isResting[4] && !rowData.isPermit[4] && rowData.assignments[4] === "") if(pool.length > 0) rowData.assignments[4]=pool.shift().u;
+                    jokerExtraIds().forEach(k => { const nm = jokerSelName(k); if (jokerIsEnabled(k) && isValidJokerName(nm) && !rowData.isResting[k] && !rowData.isPermit[k] && rowData.assignments[k] === "" && pool.length > 0) rowData.assignments[k] = pool.shift().u; });
                 }
                 jokerSchedule.push(rowData);
             }
@@ -6893,6 +6997,7 @@ function hesaplaVeGuncelleServisAktifSayilari() {
             { id: 2, name: j2, enabled: j2e, label: '2. Joker' },
             { id: 3, name: j3, enabled: j3e, label: '3. Joker' },
             { id: 4, name: j4, enabled: j4e, label: '4. Joker' },
+            ...jokerExtraIds().map(k => ({ id: k, name: jokerSelName(k), enabled: jokerIsEnabled(k), label: jokerLabel(k) })),
             { id: 5, name: j5, enabled: j5e, label: 'İzin Jokeri' }
         ];
         jokerSlotsForWarning.forEach(slot => {
@@ -6952,7 +7057,7 @@ displayJokerWarnings(jokerWarnings);
         syncJokerShowServisCountToggle();
         const c = document.getElementById('jokerResults'); if(!c) return; if(jokerSchedule.length === 0) { c.innerHTML = ''; return; }
         const aj = getActiveJokersWithTasks(false); if(aj.length === 0) { c.innerHTML = '<p>Görev yok.</p>'; return; }
-        let h = `<table class="joker-table"><thead><tr><th>Tarih</th>`; aj.forEach(j => h += `<th>${j.id===5?`İzin Jokeri<br>${j.name}`:`${j.id}. Joker<br>${j.name}`}</th>`); h += `</tr></thead><tbody>`;
+        let h = `<table class="joker-table"><thead><tr><th>Tarih</th>`; aj.forEach(j => h += `<th>${`${jokerLabel(j.id)}<br>${j.name}`}</th>`); h += `</tr></thead><tbody>`;
         
         let dynamicOpts = '';
         specialUnits.forEach(u => {
@@ -6998,12 +7103,13 @@ displayJokerWarnings(jokerWarnings);
             4: document.getElementById('joker4Select').value,
             5: document.getElementById('joker5Select').value
         };
+        jokerExtraIds().forEach(k => { jNames[k] = jokerSelName(k); });
         if (jokerWarnings.length > 0) return jokerWarnings;
         jokerSchedule.forEach((row, i) => {
             if(row.isW) return;
             let resting = [];
             if(i > 0) { [...activePlaces, "Refakatçi"].forEach(p => { if(schedule[i-1].assign[p]) resting.push(schedule[i-1].assign[p].name); }); } else { for(let p in prevVals.d1) resting.push(prevVals.d1[p]); }
-            [1,2,3,4,5].forEach(jid => {
+            jokerAllIds().forEach(jid => {
                 const assign = row.assignments[jid];
                 const jName = jNames[jid];
                 if (jid == 1 && (!assign || assign.trim() === "")) errors.push(`<strong>${row.dateDisplay}</strong>: 1. Joker şuan boşta, servis yazılması önerilir.`);
@@ -7011,16 +7117,16 @@ displayJokerWarnings(jokerWarnings);
                 const jDoc = docs.find(d => d.name === jName);
                 const isJResting = resting.includes(jName);
                 const isJPermit = jDoc && jDoc.avail[dates[i].str] && Object.values(jDoc.avail[dates[i].str]).includes('permit');
-                if (assign === "Nöbet Ertesi" && !row.isResting[jid]) errors.push(`<strong>${row.dateDisplay}</strong>: ${jName} (${jid}. Joker) bugün nöbet ertesi olmadığı halde 'Nöbet Ertesi' seçildi.`);
-                if(assign !== "İzinli" && (isJResting || isJPermit) && assign !== "Nöbet Ertesi") errors.push(`<strong>${row.dateDisplay}</strong>: ${jName} (${jid}. Joker) ${isJResting?'nöbet ertesi':'izinli'} olduğu halde görev atandı.`);
+                if (assign === "Nöbet Ertesi" && !row.isResting[jid]) errors.push(`<strong>${row.dateDisplay}</strong>: ${jName} (${jokerLabel(jid)}) bugün nöbet ertesi olmadığı halde 'Nöbet Ertesi' seçildi.`);
+                if(assign !== "İzinli" && (isJResting || isJPermit) && assign !== "Nöbet Ertesi") errors.push(`<strong>${row.dateDisplay}</strong>: ${jName} (${jokerLabel(jid)}) ${isJResting?'nöbet ertesi':'izinli'} olduğu halde görev atandı.`);
                 if(!["Yoğun Bakım","Servis","İzinli","Nöbet Ertesi"].includes(assign)) {
                     const ownerName = owners[assign];
                     if(ownerName) {
                         const ownerDoc = docs.find(d => d.name === ownerName);
                         const isOwnerResting = resting.includes(ownerName);
                         const isOwnerPermit = ownerDoc && ownerDoc.avail[dates[i].str] && Object.values(ownerDoc.avail[dates[i].str]).includes('permit');
-                        const isOwnerJokerAway = [1,2,3,4,5].some(k => k != jid && jNames[k] === ownerName && !["", " ", "-", "İzinli", "Nöbet Ertesi", assign].includes(row.assignments[k] || ""));
-                        if(!isOwnerResting && !isOwnerPermit && !isOwnerJokerAway) errors.push(`<strong>${row.dateDisplay}</strong>: ${assign} asıl sorumlusu (${ownerName}) mesaide olduğu halde joker atandı.`);
+                        const isOwnerJokerAway = jokerAllIds().some(k => k != jid && jNames[k] === ownerName && !["", " ", "-", "İzinli", "Nöbet Ertesi", assign].includes(row.assignments[k] || ""));
+                        if(!isOwnerResting && !isOwnerPermit && !isOwnerJokerAway && ownerName !== jName) errors.push(`<strong>${row.dateDisplay}</strong>: ${assign} asıl sorumlusu (${ownerName}) mesaide olduğu halde joker atandı.`);
                     }
                 }
             });
@@ -7104,7 +7210,7 @@ displayJokerWarnings(jokerWarnings);
     function renderJokerSummary() {
         const box = document.getElementById('finalSummaryBox'); if(!box) return;
         
-        const jokers = [{id:1, name: document.getElementById('joker1Select').value}, {id:2, name: document.getElementById('joker2Select').value, en: document.getElementById('joker2Toggle').checked}, {id:3, name: document.getElementById('joker3Select').value, en: document.getElementById('joker3Toggle').checked}, {id:4, name: document.getElementById('joker4Select').value, en: document.getElementById('joker4Toggle').checked}, {id:5, name: document.getElementById('joker5Select').value, en: document.getElementById('joker5Toggle').checked}];
+        const jokers = jokerAllIds().map(k => ({ id: k, name: jokerSelName(k), en: jokerIsEnabled(k) }));
         const prevVals = jokerConfig.prevDuty || { d1:{}, d2:{} };
         const sVal = document.getElementById('startDate').value;
         let d1Str = "T-1", d2Str = "T-2";
@@ -7128,7 +7234,7 @@ displayJokerWarnings(jokerWarnings);
         });
 
         html += `</div><div class="summary-col"><h4><i class="fas fa-user-shield"></i> Joker Asistanlar</h4>`;
-        jokers.forEach(j => { if(j.name && (j.id === 1 || j.en)) { let label = j.id === 5 ? "İzin Jokeri" : `${j.id}. Joker`; html += `<div class="summary-item-line"><span class="summary-item-label">${label}:</span><span class="summary-item-val">${j.name}</span></div>`; } });
+        jokers.forEach(j => { if(j.name && (j.id === 1 || j.en)) { let label = jokerLabel(j.id); html += `<div class="summary-item-line"><span class="summary-item-label">${label}:</span><span class="summary-item-val">${j.name}</span></div>`; } });
         html += `<h4 style="margin-top:20px;"><i class="fas fa-history"></i> Önceki Dönem Nöbetçileri</h4>`;
         html += `<table style="width:100%; font-size:0.85rem; border-collapse:collapse; margin-top:5px; font-family:'Inter', sans-serif;">
                 <thead><tr style="border-bottom:1px solid #e2e8f0"><th style="text-align:left; padding:2px; color:#64748b;">Tarih</th>`;
@@ -7161,7 +7267,7 @@ function generateReadOnlyJokerTable() {
     if (aj.length === 0) return '';
     
     let h = `<table class="joker-table"><thead><tr><th>Tarih</th>`; 
-    aj.forEach(j => h += `<th style="font-weight:normal;">${j.id===5?`İzin Jokeri<br>${j.name}`:`${j.id}. Joker<br>${j.name}`}</th>`); 
+    aj.forEach(j => h += `<th style="font-weight:normal;">${`${jokerLabel(j.id)}<br>${j.name}`}</th>`); 
     
     h += `<th style="width:70px; text-align:center; font-weight:bold; background:#fef08a; padding:0;" title="Serviste aktif çalışan asistan sayısı">
         <button type="button" onclick="openServisAktifModal()" style="background:transparent; border:none; font-weight:800; cursor:pointer; color:inherit; width:100%; height:100%; padding:8px 5px;" title="Serviste Aktif Çalışan Asistanları Düzenle">
@@ -7895,7 +8001,7 @@ function getJokerPdfDocDefinition() {
     let baseFontSize = 10;
 
     let headerRow = [{text:'Tarih', bold:true, fontSize: baseFontSize + 2, fillColor: '#dcfce7', alignment: 'center'}]; 
-    aj.forEach(j => headerRow.push({text: j.id===5?`İzin Jokeri\n${j.name}`:`${j.id}. Joker\n${j.name}`, bold:false, fontSize: baseFontSize + 1, fillColor: '#dcfce7', alignment: 'center'}));
+    aj.forEach(j => headerRow.push({text: `${jokerLabel(j.id)}\n${j.name}`, bold:false, fontSize: baseFontSize + 1, fillColor: '#dcfce7', alignment: 'center'}));
     extraPeople.forEach(name => headerRow.push({text: name, bold:false, fontSize: baseFontSize + 1, fillColor: '#dcfce7', alignment: 'center'}));
     const showCount = jokerShowServisCount();
     if (showCount) headerRow.push({text: 'Serviste Aktif Çalışan\nAsistan Sayısı', bold:false, fontSize: baseFontSize, fillColor: '#dcfce7', alignment: 'center'});
@@ -8061,24 +8167,10 @@ function exportWorkplacesPNG() {
 }
     
     function getActiveJokersWithTasks(exportOnly = false) {
-        const j1 = document.getElementById('joker1Select')?document.getElementById('joker1Select').value:""; 
-        const j2 = document.getElementById('joker2Select')?document.getElementById('joker2Select').value:""; 
-        const j3 = document.getElementById('joker3Select')?document.getElementById('joker3Select').value:""; 
-        const j4 = document.getElementById('joker4Select')?document.getElementById('joker4Select').value:"";
-        const j5 = document.getElementById('joker5Select')?document.getElementById('joker5Select').value:"";
-        
-        const j2e = document.getElementById('joker2Toggle')?document.getElementById('joker2Toggle').checked:false;
-        const j3e = document.getElementById('joker3Toggle')?document.getElementById('joker3Toggle').checked:false;
-        const j4e = document.getElementById('joker4Toggle')?document.getElementById('joker4Toggle').checked:false;
-        const j5e = document.getElementById('joker5Toggle')?document.getElementById('joker5Toggle').checked:false;
-        
-        let act = []; const jNames = [j1, j2, j3, j4, j5]; const jEn = [true, j2e, j3e, j4e, j5e];
-        for(let i=0; i<5; i++) {
-            if (jEn[i] && jNames[i] && docs.some(d => d.name === jNames[i])) {
-                act.push({id:i+1, name:jNames[i]});
-            }
-        }
-        return act;
+        // Sıra: 1., 2., 3., 4., 5., 6. ... Joker, en sonda İzin Jokeri
+        return jokerAllIds().filter(k => jokerIsEnabled(k))
+            .map(k => ({ id: k, name: jokerSelName(k) }))
+            .filter(j => j.name && docs.some(d => d.name === j.name));
     }
 
     // Birim sorumlusu Joker olarak başka bir yere yazıldığında (otomatik ya da elle) birimi boş kalabilir:
@@ -8095,12 +8187,12 @@ function exportWorkplacesPNG() {
             .filter(u => u !== 'Yoğun Bakım 1' && u !== 'Yoğun Bakım 2')
             .map(u => ({ u, owner: ownerOf(u) })).filter(x => x.owner);
         if (!ybs.length && !otherUnits.length) return out;
-        const slots = [1, 2, 3, 4, 5].map(id => {
+        const slots = jokerAllIds().map(id => {
             const sel = g('joker' + id + 'Select'), tg = g('joker' + id + 'Toggle');
             return { id, name: sel ? sel.value : '', en: id === 1 ? true : !!(tg && tg.checked) };
         }).filter(x => x.en && x.name);
         if (!slots.length) return out;
-        const label = id => id === 5 ? 'İzin Jokeri' : id + '. Joker';
+        const label = id => jokerLabel(id);
         const idle = ['', ' ', '-', 'İzinli', 'Nöbet Ertesi'];
         const e = v => (typeof escHtml === 'function' ? escHtml(v) : String(v));
         const prevVals = (jokerConfig && jokerConfig.prevDuty) || { d1: {} };

@@ -1108,6 +1108,10 @@
 
   // ---- Nöbet yerleri (1. Ayarlar → Nöbet Yerleri) ve Joker sayısı (3. Çalışma Yerleri → Joker kutucukları)
   var JOKER_LABELS = { j2: '2. Joker', j3: '3. Joker', j4: '4. Joker', j5: 'İzin Jokeri' };
+  var JOKER_EXTRA_MAX = 7; // 5.–11. Joker (iç numara j6–j12; j5 = İzin Jokeri)
+  function jkLabel(k) { var id = +String(k).slice(1); return id === 5 ? 'İzin Jokeri' : (id >= 6 ? id - 1 : id) + '. Joker'; }
+  function jkExtra(r) { return Math.max(0, Math.min(JOKER_EXTRA_MAX, parseInt(r.jokers.extra, 10) || 0)); }
+  function jkKeys(r) { var a = ['j2', 'j3', 'j4']; for (var i = 0; i < jkExtra(r); i++) a.push('j' + (6 + i)); a.push('j5'); return a; }
   function rulesNow() {
     var r = (S.defs && S.defs.app_rules) || currentRules() || { duty_places: [], jokers: {} };
     return JSON.parse(JSON.stringify({ duty_places: r.duty_places || [], jokers: r.jokers || {} }));
@@ -1125,10 +1129,11 @@
         '<span class="nc-name">' + esc(p) + '</span><span class="nc-actions">' +
         (n > 1 ? '<button title="Kaldır" class="danger" onclick="NobetCloud.rulesDel(' + i + ')"><i class="fas fa-trash"></i></button>' : '') + '</span></div>';
     }).join('') + '</div>';
-    h += '<h3 class="nc-h3">Jokerler</h3><p class="nc-hint">1. Joker her zaman açıktır. Açık olan Jokerler 3. Çalışma Yerleri sayfasında seçilebilir.</p><div class="nc-toolbar">' +
-      ['j2', 'j3', 'j4', 'j5'].map(function (k) {
-        return '<label class="nc-check nc-jk"><input type="checkbox" ' + (r.jokers[k] ? 'checked' : '') + ' onchange="NobetCloud.rulesJoker(\'' + k + '\', this.checked)"> ' + JOKER_LABELS[k] + '</label>';
-      }).join('') + '</div>';
+    h += '<h3 class="nc-h3">Jokerler</h3><p class="nc-hint">1. Joker her zaman açıktır. Açık olan Jokerler 3. Çalışma Yerleri sayfasında görünür; oradan ve 6. Joker sayfasından da eklenip çıkarılabilir, hepsi birlikte güncellenir.</p><div class="nc-toolbar">' +
+      jkKeys(r).map(function (k) {
+        return '<label class="nc-check nc-jk"><input type="checkbox" ' + (r.jokers[k] ? 'checked' : '') + ' onchange="NobetCloud.rulesJoker(\'' + k + '\', this.checked)"> ' + jkLabel(k) + '</label>';
+      }).join('') +
+      (jkExtra(r) < JOKER_EXTRA_MAX ? '<button class="btn btn-success" onclick="NobetCloud.rulesAddJoker()"><i class="fas fa-plus"></i> Joker Ekle</button>' : '') + '</div>';
     return h;
   }
   async function saveRulesFromPanel(next) {
@@ -1155,6 +1160,13 @@
     });
   }
   function rulesJoker(k, v) { var r = rulesNow(); r.jokers[k] = !!v; saveRulesFromPanel(r); }
+  // Sıradaki kapalı Joker açılır; hepsi açıksa yeni bir Joker (5., 6. ...) eklenir.
+  function rulesAddJoker() {
+    var r = rulesNow(), off = jkKeys(r).filter(function (k) { return k !== 'j5' && !r.jokers[k]; })[0];
+    if (off) { r.jokers[off] = true; saveRulesFromPanel(r); return; }
+    var n = jkExtra(r); if (n >= JOKER_EXTRA_MAX) { alertBox('Eklenemedi', 'En fazla ' + (4 + JOKER_EXTRA_MAX) + ' Joker (İzin Jokeri hariç) eklenebilir.'); return; }
+    r.jokers.extra = n + 1; r.jokers['j' + (6 + n)] = true; saveRulesFromPanel(r);
+  }
 
   // Uygulamanın kendi Dışa Aktar / İçe Aktar işlevleri (exportSettings / importSettings, index.html)
   // Eşitleme sırasında yerine başka kopya yüklenen hâlin yedeği (İçe Aktar ile geri yüklenebilir dosya olarak indirilir)
@@ -2454,7 +2466,7 @@
     var row = S.defs.joker_priority_row;
     var approved = S.defs.joker_priority && S.defs.joker_priority.approved_at;
     var h = '<div class="nc-info"><b>Nasıl çalışır?</b> Bir birimin sorumlusu izinli veya nöbet ertesi olduğunda boşalan görevler bu sıraya göre dağıtılır: ' +
-      '<b>1. Joker</b> listedeki ilk boş görevi alır (Servis Kıdemlisi hariç; boş görev yoksa Servis), <b>2–4. Jokerler</b> kalanları sırayla alır, ' +
+      '<b>1. Joker</b> listedeki ilk boş görevi alır (Servis Kıdemlisi hariç; boş görev yoksa Servis), <b>2., 3., 4. ve sonraki Jokerler</b> kalanları sırayla alır, ' +
       '<b>Servis Kıdemlisi</b> boşsa önce 4., sonra 3., sonra 2. Jokere verilir, <b>İzin Jokeri</b> izinli görevleri listenin <u>sonundan</u> başlayarak alır. Bu kurallar değişmez; yalnızca sıra değişir.</div>';
     h += '<p class="nc-hint"><i class="fas fa-shield-alt"></i> Onaylanan sıra yalnızca <b>bundan sonra oluşturulacak</b> nöbet listelerine uygulanır. Daha önce oluşturulmuş listeler kendi sıralarıyla kalır.</p>';
     h += '<div class="nc-list" data-dnd="joker">' + S.jokerDraft.map(function (id, i) {
@@ -3358,7 +3370,7 @@
     isCloudAssistant: function (name) { return !!cloudAssistantByName(name); },
     toggleReqHistory: function () { S.showReqHistory = !S.showReqHistory; renderPanel(); },
     issueReqCode: issueReqCode, cancelReq: cancelReq,
-    rulesAdd: rulesAdd, rulesMove: rulesMove, rulesDel: rulesDel, rulesJoker: rulesJoker,
+    rulesAdd: rulesAdd, rulesMove: rulesMove, rulesDel: rulesDel, rulesJoker: rulesJoker, rulesAddJoker: rulesAddJoker,
     copyStaffUrl: function () {
       var url = new URL("personel.html", location.href).href;
       var done = function () { toast("Personel giriş adresi kopyalandı: " + url, "ok"); };

@@ -426,7 +426,7 @@
     var head = rows[0], cols = [];
     head.forEach(function (t, i) {
       if (!i || !t || /serviste aktif|asistan sayısı/i.test(t)) return;
-      var name = t.replace(/^\s*(\d\.\s*Joker|İzin Jokeri)\s*/i, '').trim();
+      var name = t.replace(/^\s*(\d+\.\s*Joker|İzin Jokeri)\s*/i, '').trim();
       if (name) cols.push([i, canonName(name)]);
     });
     var days = {};
