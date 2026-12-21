@@ -265,7 +265,20 @@
         var sub = await push.currentSub();
         if (!sub || Notification.permission !== 'granted') return false;
         var r = await getClient().rpc('push_status', { p_endpoint: sub.endpoint, p_role: role });
-        return !r.error && r.data === true;
+        var on = !r.error && r.data === true;
+        if (on) { try { localStorage.setItem('nobetPushWanted_' + role, '1'); } catch (e) {} }
+        return on;
+      } catch (e) { return false; }
+    },
+    // Bu cihazda bildirimler açılmışsa ama abonelik tarayıcı/Windows tarafında düşmüş ya da sunucudan silinmişse
+    // (bildirim servisi "geçersiz adres" yanıtı verince silinir) sessizce yeniden kaydeder. İzin kaldırıldıysa dokunmaz.
+    heal: async function (role) {
+      try {
+        if (localStorage.getItem('nobetPushWanted_' + role) !== '1' || !push.supported() || Notification.permission !== 'granted') return false;
+        if (push.isIos() && !push.isStandalone()) return false;
+        if (await push.status(role)) return true;
+        await push.enable(role);
+        return true;
       } catch (e) { return false; }
     },
     enable: async function (role) {
@@ -279,6 +292,7 @@
       var j = sub.toJSON();
       var r = await getClient().rpc('push_subscribe', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_role: role });
       if (r.error) throw r.error;
+      try { localStorage.setItem('nobetPushWanted_' + role, '1'); } catch (e) {}
       return true;
     },
     // Oturum açmadan (Şifremi unuttum) bu cihazın push aboneliğini döndürür; veritabanına kaydetmez.
@@ -296,6 +310,7 @@
       } catch (e) { return null; }
     },
     disable: async function (role) {
+      try { localStorage.removeItem('nobetPushWanted_' + role); } catch (e) {}
       var sub = await push.currentSub(); if (!sub) return;
       var r = await getClient().rpc('push_unsubscribe', { p_endpoint: sub.endpoint, p_role: role });
       if (!r.error && r.data === 0) { try { await sub.unsubscribe(); } catch (e) {} } // bu cihazda başka rol kalmadıysa

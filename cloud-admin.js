@@ -1203,7 +1203,7 @@
   function refreshAdminBell() {
     var b = $('ncBellBtn'); if (!b) return;
     if (!(C.push && (C.push.supported() || C.push.isIos()))) { b.style.display = 'none'; return; }
-    C.push.status('admin').then(function (on) {
+    C.push.heal('admin').then(function () { return C.push.status('admin'); }).then(function (on) {
       b.innerHTML = '<i class="fas ' + (on ? 'fa-bell' : 'fa-bell-slash') + '"></i> Bildirimler ' + (on ? 'açık' : 'kapalı');
       b.classList.toggle('on', !!on);
     });
@@ -3486,4 +3486,12 @@
   };
   // Açılış eşitlemesi uygulama verisini okumadan önce kurulmalı (window.onload'dan önce çalışır)
   try { if (C && C.configured) installStartupSync(); } catch (e) { console.warn('Eşitleme kurulamadı:', e); }
+  // Yönetici bildirimleri: uygulama her açıldığında ve öne geldiğinde bu cihazın aboneliği kontrol edilir, düşmüşse yenilenir
+  try {
+    if (C && C.configured && C.push) {
+      var healPush = function () { C.push.heal('admin').then(function () { refreshAdminBell(); }); };
+      setTimeout(healPush, 5000);
+      document.addEventListener('visibilitychange', function () { if (!document.hidden) { clearTimeout(S._healT); S._healT = setTimeout(healPush, 1500); } });
+    }
+  } catch (e) {}
 })();
