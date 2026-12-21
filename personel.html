@@ -15,8 +15,8 @@
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script defer src="vendor/supabase-js-2.45.4.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-<script defer src="config.js?v=20261222e"></script>
-<script defer src="cloud-core.js?v=20261222e"></script>
+<script defer src="config.js?v=20261222f"></script>
+<script defer src="cloud-core.js?v=20261222f"></script>
 <style>
   :root { --primary:#0f172a; --accent:#3b82f6; --ok:#16a34a; --err:#dc2626; --bg:#f1f5f9; --border:#e2e8f0; --muted:#64748b; }
   * { box-sizing: border-box; }
@@ -98,13 +98,16 @@
   .calwarn { font-size:.8rem; color:#b91c1c; margin-top:6px; min-height:1em; }
   .calsum { font-size:.82rem; color:#334155; margin-top:8px; line-height:1.5; }
   .past .marks { font-size:.82rem; color:#334155; margin-top:4px; }
+  /* Çıkış düğmesi sayfanın en altında, sağda; yanlışlıkla basılmasın diye üst düğmelerden ayrı */
+  .logout-row { display:flex; justify-content:flex-end; margin-top:18px; }
+  .logout-row .btn { width:auto; padding:8px 14px; font-size:.85rem; color:#b91c1c; border-color:#fecaca; }
   .btn-del { background:#fff; color:#b91c1c; border:1px solid #fecaca; padding:6px 10px; font-size:.8rem; border-radius:8px; cursor:pointer; font-weight:700; }
   @media (max-width:520px) {
     .card { padding:14px; } main { margin:14px auto; padding:0 10px 30px; }
     header h1 { font-size:.95rem; } .btn { width:100%; } header .btn { width:auto; padding:7px 9px; font-size:.78rem; } .hbtns { width:100%; justify-content:flex-start; flex-wrap:nowrap; } .hbtns .lg { display:none; } .hbtns .sm { display:inline; }
     .row.actions { flex-direction:column-reverse; align-items:stretch; }
-    /* Telefonda dört üst düğme (Bildirim, Şifre, Kullanıcı Adı, Çıkış) eşit genişlikte; ekrandan taşmaz */
-    .hbtns { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:6px; }
+    /* Telefonda üç üst düğme (Bildirim, Şifre, Kullanıcı Adı) eşit genişlikte; ekrandan taşmaz */
+    .hbtns { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px; }
     header .hbtns .btn { flex-direction:column; gap:3px; padding:7px 2px; font-size:.72rem; line-height:1.15; min-width:0; text-align:center; white-space:normal; }
     .tool { font-size:.75rem; padding:9px 2px; } .cal { gap:3px; } .cal .day { min-height:34px; font-size:.82rem; }
     textarea { min-height:160px; }
@@ -120,7 +123,6 @@
     <button class="btn btn-light" id="nfBtn" type="button" title="Bildirimler"><i class="fas fa-bell-slash"></i> <span class="lg">Bildirimler</span><span class="sm">Bildirim</span></button>
     <button class="btn btn-light" id="pwBtn" type="button" title="Şifremi Değiştir"><i class="fas fa-key"></i> <span class="lg">Şifremi Değiştir</span><span class="sm">Şifre</span></button>
     <button class="btn btn-light" id="unBtn" type="button" title="Kullanıcı Adımı Değiştir"><i class="fas fa-user-edit"></i> <span class="lg">Kullanıcı Adımı Değiştir</span><span class="sm">Kullanıcı Adı</span></button>
-    <button class="btn btn-light" id="logoutBtn" type="button"><i class="fas fa-sign-out-alt"></i> Çıkış</button>
   </div>
 </div></header>
 
@@ -265,6 +267,7 @@
       <h2 style="font-size:1rem">Diğer açık dönemlerdeki mesajlarım</h2>
       <div id="mPast"></div>
     </div>
+    <div class="logout-row"><button class="btn btn-light" id="logoutBtn" type="button"><i class="fas fa-sign-out-alt"></i> Çıkış</button></div>
   </div>
 </main>
 
@@ -487,6 +490,12 @@ document.addEventListener('DOMContentLoaded', function () {
   });
 
   $('logoutBtn').addEventListener('click', async function () {
+    var btn = this;
+    if (btn.disabled) return;
+    btn.disabled = true; // onay penceresi açıkken ikinci tıklama yeni pencere açmasın
+    var ok = await C.dialog({ title: 'Çıkış yapılsın mı?', message: 'Çıkış yaparsanız yeniden girmek için kullanıcı adınız ve şifreniz gerekecek. Şifrenizi hatırlamıyorsanız çıkış yapmayın.\n\nOrtak veya başkasına ait bir cihaz kullanıyorsanız çıkış yapmanız önerilir.', okText: 'Çıkış yap', cancelText: 'Vazgeç', danger: true });
+    if (!ok) { btn.disabled = false; return; }
+    try {
     // Çıkışta cihaz kaydı silinmez, "çıkış yapıldı" olarak işaretlenir: olağan bildirimler gelmez,
     // yalnızca şifrenizi unutursanız kendi kodunuz gelir. Bu cihaza başka personel girerse kayıt silinir.
     try { var sub = C.push.supported() ? await C.push.currentSub() : null; if (sub) await client.rpc('push_signout', { p_endpoint: sub.endpoint }); } catch (e) {}
@@ -494,6 +503,7 @@ document.addEventListener('DOMContentLoaded', function () {
     await client.auth.signOut();
     state = { me: null, periods: [], period: null, message: null, marks: {}, tool: state.tool, reqAllowed: true };
     show('viewLogin');
+    } finally { btn.disabled = false; }
   });
 
   // ---------------- mesaj ekranı
