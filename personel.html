@@ -15,8 +15,8 @@
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script defer src="vendor/supabase-js-2.45.4.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-<script defer src="config.js?v=20261222g"></script>
-<script defer src="cloud-core.js?v=20261222g"></script>
+<script defer src="config.js?v=20261222h"></script>
+<script defer src="cloud-core.js?v=20261222h"></script>
 <style>
   :root { --primary:#0f172a; --accent:#3b82f6; --ok:#16a34a; --err:#dc2626; --bg:#f1f5f9; --border:#e2e8f0; --muted:#64748b; }
   * { box-sizing: border-box; }
@@ -112,6 +112,9 @@
     .hbtns { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px; }
     header .hbtns .btn { flex-direction:column; gap:3px; padding:7px 2px; font-size:.72rem; line-height:1.15; min-width:0; text-align:center; white-space:normal; }
     .tool { font-size:.75rem; padding:9px 2px; } .cal { gap:3px; } .cal .day { min-height:34px; font-size:.82rem; }
+    /* Telefonda takvim sola yaslı ve ekranın 6/7'si genişliğinde: sağda bir gün sütunu kadar boş şerit kalır,
+       sayfa oradan parmakla kaydırılır; kaydırırken yanlışlıkla gün boyanmaz */
+    #calBox { width:calc(100% * 6 / 7); margin-right:auto; }
     textarea { min-height:160px; }
   }
 </style>
