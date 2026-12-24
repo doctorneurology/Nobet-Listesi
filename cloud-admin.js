@@ -1500,16 +1500,18 @@
     return h + '</div>';
   }
   function findReq(id) { return ((S.defs && S.defs.code_requests) || []).find(function (q) { return q.id === id; }); }
-  function issueReqCode(id) {
+  async function issueReqCode(id) {
     var q = findReq(id); if (!q) return;
     var a = findAs(q.assistant_id) || {};
-    confirmBox('Kod Üret ve Gönder', (a.full_name || '?') + ' (@' + (a.username || '?') + ') için tek kullanımlık kod üretilecek ve YALNIZCA bu talebi oluşturan cihaza bildirim olarak gönderilecek. ' +
+    var pushOn = await staffNotifyOn('staff_request_code');
+    confirmBox('Kod Üret' + (pushOn ? ' ve Gönder' : ''), (a.full_name || '?') + ' (@' + (a.username || '?') + ') için tek kullanımlık kod üretilecek' +
+      (pushOn ? ' ve YALNIZCA bu talebi oluşturan cihaza bildirim olarak gönderilecek. ' : '. ') +
       'Talep no: ' + q.short_no + '. Talebin gerçekten bu kişiye ait olduğunu (kişinin ekranındaki talep numarasıyla) doğruladıysanız devam edin.' +
-      (q.has_device ? '' : ' Bu cihaz bildirim alamıyor; kod size gösterilecek, kişiye kendiniz iletin.'), async function () {
+      (!pushOn ? ' ' + notifyOffMsg('Şifre kodu') + ' Kod size gösterilecek, kişiye kendiniz iletin.' : q.has_device ? '' : ' Bu cihaz bildirim alamıyor; kod size gösterilecek, kişiye kendiniz iletin.'), async function () {
       try {
         var r = await C.callFunction('admin-accounts', { action: 'issue_request_code', request_id: id });
         if (r.delivered) alertBox('Kod gönderildi', 'Kod ' + r.code + ' yalnızca talebi oluşturan cihaza bildirim olarak gönderildi (talep no ' + r.short_no + '). Son geçerlilik: ' + C.fmtDateTime(r.expires_at) + '.');
-        else showCodes([r], 'Şifre Kodu (cihaza ulaşılamadı)');
+        else showCodes([r], pushOn ? 'Şifre Kodu (cihaza ulaşılamadı)' : 'Şifre Kodu');
       } catch (e) { alertBox('Kod üretilemedi', C.friendlyError(e)); }
       fetchDefinitions().then(loadReqCodes);
     });
@@ -1589,6 +1591,15 @@
     var ids = Object.keys(S.annSel).filter(function (k) { return S.annSel[k]; });
     if (!S.annAll && !ids.length) { alertBox('Duyuru', 'Duyurunun gideceği asistanları seçin.'); return; }
     var who = S.annAll ? 'tüm aktif asistanlara' : ids.length + ' asistana';
+    if (S.annChecking) return;
+    S.annChecking = true;
+    staffNotifyOn('staff_announce').then(function (on) {
+      S.annChecking = false;
+      if (!on) { alertBox('Duyuru gönderilmedi', notifyOffMsg('Duyuru') + ' Göndermek için önce bu ayarı açın.'); return; }
+      annConfirm(title, body, ids, who);
+    }, function () { S.annChecking = false; });
+  }
+  function annConfirm(title, body, ids, who) {
     confirmBox('Duyuru Gönderilsin mi?', 'Duyuru ' + who + ' bildirim olarak gönderilecek.\n\n' + (title ? title + '\n' : '') + body, async function () {
       var btn = $('ncAnnGo'); if (btn) btn.disabled = true;
       try {
@@ -1603,12 +1614,32 @@
 
   // ------------------------------------------------------------------ Bildirim Ayarları (app_settings 'admin_notify')
   // Yönetici cihazlarına hangi durumlarda bildirim gideceği. Sunucu (veritabanı tetikleyicisi ve push-notify) bu ayarı okur.
+  // [anahtar, varsayılan, başlık, açıklama, grup]  grup: 'admin' = yöneticiye gelen, 'staff' = kullanıcıya giden
   var NOTIFY_OPTS = [
     ['code_manual', true, 'Şifre kodu talebi: kodu sizin üretmeniz gerektiğinde', 'Asistanın kayıtlı cihazı olmadığı için kod otomatik gönderilemedi; Kod Talepleri\'nden üretmeniz gerekir.'],
     ['code_auto', true, 'Şifre kodu talebi: kod otomatik gönderildiğinde', 'Kod asistanın kendi cihazına otomatik gitti; bilgi amaçlı bildirim.'],
     ['request_new', false, 'Yeni nöbet isteği gönderildiğinde', 'Bir asistan açık dönem için isteğini ilk kez gönderdiğinde.'],
-    ['request_update', false, 'Nöbet isteği güncellendiğinde', 'Bir asistan gönderdiği isteği veya takvim işaretlerini değiştirdiğinde.']
+    ['request_update', false, 'Nöbet isteği güncellendiğinde', 'Bir asistan gönderdiği isteği veya takvim işaretlerini değiştirdiğinde.'],
+    ['staff_period_open', true, 'Yeni nöbet dönemi açıldığında', 'Dönem açılınca aktif asistanlara "Nöbet istekleri açıldı" bildirimi gider.', 'staff'],
+    ['staff_announce', true, 'Duyuru gönderildiğinde', 'Duyurular düğmesiyle yazdığınız duyuru seçilen asistanlara bildirim olarak gider. Kapalıyken duyuru gönderilemez.', 'staff'],
+    ['staff_son_dakika', true, 'Son Dakika İzni görevlendirmesi', 'Son Dakika İzni ekranındaki "Kullanıcılara Bildirim Gönder" düğmesiyle görevlendirilen asistana gider. Kapalıyken gönderilemez.', 'staff'],
+    ['staff_own_code', true, 'Şifre kodu: "Kod İste" ile otomatik kod', 'Asistan "Kod İste" deyince kod kendi kayıtlı cihazına otomatik gider. Kapalıyken talep size düşer, kodu siz üretirsiniz.', 'staff'],
+    ['staff_request_code', true, 'Şifre kodu: sizin ürettiğiniz kod', 'Kod Talepleri\'nden ürettiğiniz kod talebi oluşturan cihaza bildirim olarak gider. Kapalıyken kod yalnızca size gösterilir, kişiye kendiniz iletirsiniz.', 'staff'],
+    ['staff_test', true, 'Bildirimleri açınca gelen deneme bildirimi', 'Asistan personel sayfasında bildirimleri açtığında kendi cihazına gelen "Bildirimler açık" bildirimi.', 'staff']
   ];
+  // Kullanıcıya giden bir bildirim türü açık mı? Her seferinde güncel ayar okunur (başka cihazda değişmiş olabilir).
+  async function staffNotifyOn(key) {
+    var def = NOTIFY_OPTS.filter(function (x) { return x[0] === key; })[0];
+    try {
+      var r = await C.getClient().from('app_settings').select('*').eq('key', 'admin_notify').maybeSingle();
+      if (!r.error) S.notifySet = { row: r.data, value: (r.data && r.data.value) || {} };
+    } catch (e) {}
+    var v = (S.notifySet && S.notifySet.value) || {};
+    return typeof v[key] === 'boolean' ? v[key] : (def ? def[1] : true);
+  }
+  function notifyOffMsg(what) {
+    return what + ' bildirimi Admin Paneli → Bildirim Ayarları → "Kullanıcıya giden bildirimler" bölümünde kapalı.';
+  }
   function notifyValue() {
     var v = (S.notifySet && S.notifySet.value) || {}, o = {};
     NOTIFY_OPTS.forEach(function (x) { o[x[0]] = typeof v[x[0]] === 'boolean' ? v[x[0]] : x[1]; });
@@ -1641,12 +1672,17 @@
     var st = S.notifySet; if (!st) return;
     if (st.error) { box.innerHTML = '<div class="nc-warn">' + esc(st.error) + '</div>'; return; }
     var v = notifyValue();
-    var h = '<p class="nc-hint"><i class="fas fa-info-circle"></i> Bildirim almak istediğiniz durumları seçin. Ayar, bildirimleri açık olan bütün yönetici cihazları için geçerlidir. ' +
-      'Bir cihazda bildirimleri açıp kapatmak için Admin Paneli üstündeki <b>Bildirimler</b> düğmesini kullanın.</p>';
-    h += NOTIFY_OPTS.map(function (x) {
+    var row = function (x) {
       return '<label class="nc-switch-row"><span><b>' + esc(x[2]) + '</b><br><small>' + esc(x[3]) + '</small></span>' +
         '<input type="checkbox" class="nc-switch" ' + (v[x[0]] ? 'checked' : '') + ' onchange="NobetCloud.notifySet(\'' + x[0] + '\',this.checked)"></label>';
-    }).join('');
+    };
+    var h = '<h3 class="nc-notify-h"><i class="fas fa-user-shield"></i> Yöneticiye gelen bildirimler</h3>' +
+      '<p class="nc-hint"><i class="fas fa-info-circle"></i> Bildirim almak istediğiniz durumları seçin. Ayar, bildirimleri açık olan bütün yönetici cihazları için geçerlidir. ' +
+      'Bir cihazda bildirimleri açıp kapatmak için Admin Paneli üstündeki <b>Bildirimler</b> düğmesini kullanın.</p>';
+    h += NOTIFY_OPTS.filter(function (x) { return x[4] !== 'staff'; }).map(row).join('');
+    h += '<h3 class="nc-notify-h" style="margin-top:18px"><i class="fas fa-users"></i> Kullanıcıya giden bildirimler</h3>' +
+      '<p class="nc-hint"><i class="fas fa-info-circle"></i> Kapattığınız bildirim hiçbir asistana gönderilmez. Ayarı değiştirmek kimseye bildirim göndermez.</p>';
+    h += NOTIFY_OPTS.filter(function (x) { return x[4] === 'staff'; }).map(row).join('');
     box.innerHTML = h;
   }
   function notifySet(k, on) { var v = notifyValue(); v[k] = !!on; saveNotifySettings(v); }
@@ -2128,7 +2164,8 @@
       (ok.length ? '<table class="nc-table"><thead><tr><th>Asistan</th><th>Kullanıcı adı</th><th>Kod</th><th>Son geçerlilik</th></tr></thead><tbody>' +
         ok.map(function (r) { return '<tr><td>' + esc(r.full_name) + '</td><td><code>' + esc(r.username) + '</code></td><td><code class="nc-code">' + esc(r.code) + '</code></td><td>' + esc(C.fmtDateTime(r.expires_at)) + '</td></tr>'; }).join('') + '</tbody></table>' : '') +
       (bad.length ? '<p class="nc-muted">Atlananlar: ' + bad.map(function (r) { return esc(r.full_name) + ' (' + esc(r.error) + ')'; }).join(', ') + '</p>' : '') +
-      '<div class="nc-row-end"><button class="btn btn-ghost nc-ghost" id="ncCodesCopy"><i class="fas fa-copy"></i> Kopyala</button><button class="btn btn-ghost nc-ghost" id="ncCodesPrint"><i class="fas fa-print"></i> Yazdır</button><button class="btn btn-primary" onclick="NobetCloud.close(\'ncCodesModal\')">Kapat</button></div></div>');
+      '<div class="nc-row-end"><button class="btn btn-ghost nc-ghost" id="ncCodesCopy"><i class="fas fa-copy"></i> Kopyala</button><button class="btn btn-ghost nc-ghost" id="ncCodesPrint"><i class="fas fa-print"></i> Yazdır</button><button class="btn btn-ghost nc-ghost" id="ncCodesShare" title="Kod listesinin tamamını tek resim (PNG) olarak paylaşır"><i class="fas fa-share-square"></i> Paylaş (Resim)</button><button class="btn btn-primary" onclick="NobetCloud.close(\'ncCodesModal\')">Kapat</button></div></div>');
+    var sh = $('ncCodesShare'); if (sh) { sh.style.display = ok.length ? '' : 'none'; sh.onclick = function () { shareCodesPng(ok, title, url); }; }
     $('ncCodesCopy').onclick = function () { navigator.clipboard.writeText('Giriş adresi: ' + url + '\n' + text).then(function () { toast('Kopyalandı', 'ok'); }); };
     $('ncCodesPrint').onclick = function () {
       // Sade liste: kişi başına tek satır, A4'e ~40 kişi (satır yüksekliği ~6 mm)
@@ -2150,6 +2187,55 @@
         }).join('') + '</tbody></table>');
     };
     show('ncCodesModal');
+  }
+
+  // Kod listesinin tamamı tek PNG resim olarak çizilir (kütüphane gerekmez) ve paylaşılır;
+  // telefonda paylaşma menüsü açılır, bilgisayarda resim indirilir. Resim yalnızca bu cihazda üretilir, sunucuya gönderilmez.
+  function codesPngBlob(rows, title, url) {
+    var W = 1000, PAD = 24, RH = 40, HEAD = 128, TH = 36, FOOT = 34;
+    var cols = [['#', 44], ['Ad Soyad', 356], ['Kullanıcı adı', 214], ['Kod', 130], ['Son geçerlilik', 208]];
+    var H = HEAD + TH + rows.length * RH + FOOT;
+    var sc = Math.max(1, Math.min(2, Math.sqrt(15000000 / (W * H)))); // telefonların resim boyutu sınırını aşmaz
+    var c = document.createElement('canvas'); c.width = Math.round(W * sc); c.height = Math.round(H * sc);
+    var x = c.getContext('2d'); x.scale(sc, sc);
+    x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+    var fit = function (t, w) { t = String(t == null ? '' : t); if (x.measureText(t).width <= w) return t; while (t.length > 1 && x.measureText(t + '…').width > w) t = t.slice(0, -1); return t + '…'; };
+    x.fillStyle = '#0f172a'; x.font = 'bold 26px Arial, Helvetica, sans-serif'; x.textBaseline = 'middle';
+    x.fillText(fit(title, W - 2 * PAD), PAD, 36);
+    x.fillStyle = '#334155'; x.font = '16px Arial, Helvetica, sans-serif';
+    x.fillText(fit('Giriş adresi: ' + url, W - 2 * PAD), PAD, 72);
+    x.fillText('Sayfada "Kod ile şifre belirleyin" düğmesine dokunun. Her kod tek kullanımlıktır.', PAD, 98);
+    var y = HEAD, cx;
+    x.fillStyle = '#e2e8f0'; x.fillRect(PAD, y, W - 2 * PAD, TH);
+    x.fillStyle = '#0f172a'; x.font = 'bold 15px Arial, Helvetica, sans-serif'; cx = PAD;
+    cols.forEach(function (col) { x.fillText(col[0], cx + 8, y + TH / 2); cx += col[1]; });
+    y += TH;
+    rows.forEach(function (r, i) {
+      if (i % 2) { x.fillStyle = '#f8fafc'; x.fillRect(PAD, y, W - 2 * PAD, RH); }
+      var vals = [String(i + 1), r.full_name, r.username, r.code, C.fmtDateTime(r.expires_at)];
+      cx = PAD;
+      vals.forEach(function (v, k) {
+        x.fillStyle = k === 0 ? '#64748b' : '#0f172a';
+        x.font = k === 3 ? 'bold 21px Consolas, "Courier New", monospace' : k === 2 ? '16px Consolas, "Courier New", monospace' : '16px Arial, Helvetica, sans-serif';
+        x.fillText(fit(v, cols[k][1] - 16), cx + 8, y + RH / 2);
+        cx += cols[k][1];
+      });
+      y += RH;
+    });
+    x.strokeStyle = '#cbd5e1'; x.lineWidth = 1;
+    x.strokeRect(PAD + 0.5, HEAD + 0.5, W - 2 * PAD - 1, TH + rows.length * RH - 1);
+    cx = PAD; cols.slice(0, -1).forEach(function (col) { cx += col[1]; x.beginPath(); x.moveTo(cx + 0.5, HEAD); x.lineTo(cx + 0.5, HEAD + TH + rows.length * RH); x.stroke(); });
+    x.fillStyle = '#64748b'; x.font = '13px Arial, Helvetica, sans-serif';
+    x.fillText('Kodu yalnızca ilgili kişiye iletin; toplu gruplara göndermeyin.', PAD, H - FOOT / 2);
+    return new Promise(function (res) { c.toBlob(function (b) { res(b); }, 'image/png'); });
+  }
+  function shareCodesPng(rows, title, url) {
+    if (!rows || !rows.length) return;
+    var name = (rows.length === 1 ? 'sifre-kodu-' + String(rows[0].username || 'kod').replace(/[^a-z0-9._-]/gi, '') : 'sifre-kodlari') + '.png';
+    codesPngBlob(rows, title, url).then(function (blob) {
+      if (!blob) { toast('Resim hazırlanamadı', 'warn'); return; }
+      deliverFile(blob, name, 'image/png');
+    }, function () { toast('Resim hazırlanamadı', 'warn'); });
   }
 
   async function bulkActivation() {
@@ -3303,6 +3389,7 @@
       '.nc-arch-tip{display:none;position:fixed;width:min(360px,82vw);background:#0f172a;color:#f8fafc;border-radius:10px;padding:12px 32px 12px 14px;font-size:.84rem;line-height:1.5;z-index:60;box-shadow:0 10px 25px rgba(0,0,0,.25);text-align:left}',
       '.nc-arch-tip.open{display:block}@media (hover:hover){.nc-arch-info:hover .nc-arch-tip{display:block}.nc-arch-tipx{display:none}}',
       '.nc-arch-tipx{position:absolute;top:4px;right:8px;border:none;background:none;color:#cbd5e1;font-size:1.3rem;cursor:pointer;line-height:1}',
+      '.nc-notify-h{font-size:.95rem;margin:0 0 6px;color:#0f172a;display:flex;align-items:center;gap:7px}',
       '.nc-switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;background:#f8fafc;cursor:pointer}',
       '.nc-switch-row small{color:#64748b;font-weight:400}',
       'input.nc-switch,.nc-genitem input.nc-switch{appearance:none;-webkit-appearance:none;box-sizing:border-box;width:48px;height:28px;min-width:48px;margin:0;padding:0;border:none;border-radius:999px;background:#cbd5e1;position:relative;cursor:pointer;flex:none;transition:background .2s ease;box-shadow:inset 0 1px 2px rgba(0,0,0,.12)}',
@@ -3423,7 +3510,7 @@
     annPick: function (id, on) { if (on) S.annSel[id] = true; else delete S.annSel[id]; renderAnnList(); },
     annAll: function (on) { if (on) annVisible().forEach(function (a) { S.annSel[a.id] = true; }); else S.annSel = {}; renderAnnList(); },
     openReqSettings: openReqSettings, reqSetGlobal: reqSetGlobal, reqSetPerson: reqSetPerson,
-    openNotifySettings: openNotifySettings, notifySet: notifySet,
+    openNotifySettings: openNotifySettings, notifySet: notifySet, staffNotifyOn: staffNotifyOn,
     reqSetFilter: function (v) { S.reqQ = v; renderReqSettings(); },
     archOpen: archOpen, archDelete: archDelete, archUpload: archUpload, archUploadOpen: archUploadOpen, archInfo: archInfo, archTipPlace: archTipPlace,
     archYear: function (y) { S.archYear = y; renderPanel(); },

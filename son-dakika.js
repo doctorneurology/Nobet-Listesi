@@ -68,6 +68,12 @@
     var r = rec(i); if (!r || !r.confirmed || st.sending) return;
     var n = sentCount(r);
     if (st.saveT) await saveNow(); else if (st.savingP) await st.savingP; // kayıt sunucuya ulaşmadan gönderilmesin
+    // Yönetici "Kullanıcıya giden bildirimler" bölümünde bu bildirimi kapattıysa gönderilmez
+    var NC = window.NobetCloud;
+    if (NC && NC.staffNotifyOn && !(await NC.staffNotifyOn('staff_son_dakika'))) {
+      C.dialog({ title: 'Bildirim gönderilmedi', cancelText: null, message: 'Son Dakika İzni bildirimi Admin Paneli → Bildirim Ayarları → "Kullanıcıya giden bildirimler" bölümünde kapalı. Göndermek için önce bu ayarı açın; kişiye kendiniz de haber verebilirsiniz.' });
+      return;
+    }
     var ok = await C.dialog({ title: 'Bildirim gönderilsin mi?', okText: 'Gönder',
       message: r.sub + ' adlı asistana bildirim gönderilecek: ' + dayText(r.date) + ' günü ' + (r.place || '') + ' görevine görevlendirildiniz.' + (n ? ' Bu kayıt için daha önce ' + n + ' kez bildirim gönderildi; yeniden gönderilecek.' : '') });
     if (!ok) return;

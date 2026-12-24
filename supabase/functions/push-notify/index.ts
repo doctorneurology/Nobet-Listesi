@@ -56,17 +56,21 @@ Deno.serve(async (req) => {
     return (data ?? []) as Sub[];
   };
   const results: unknown[] = [];
-  // Yönetici Bildirim Ayarları (app_settings 'admin_notify'); ayar yoksa varsayılanlar geçerli
+  // Yönetici Bildirim Ayarları (app_settings 'admin_notify'); ayar yoksa varsayılanlar geçerli.
+  // "staff_*" anahtarları kullanıcıya (asistana) giden bildirimlerdir; kapalıysa hiçbir asistana gönderilmez.
   const adminNotify = async (key: string, def: boolean) => {
     const { data } = await db.from("app_settings").select("value").eq("key", "admin_notify").maybeSingle();
     const v = (data?.value ?? {}) as Record<string, unknown>;
     return typeof v[key] === "boolean" ? v[key] as boolean : def;
   };
+  const staffOn = (key: string) => adminNotify(key, true);
+  const OFF = { ok: 0, disabled: true };
 
   if (ev.type === "test" && ev.sub_id) {
     // "Test bildirimi gönder": yalnızca isteyen cihaza
     const { data: s } = await db.from("push_subscriptions").select("id,endpoint,p256dh,auth,role").eq("id", ev.sub_id).maybeSingle();
-    if (s) results.push(await send(db, [s as Sub], {
+    if (s && s.role !== "admin" && !(await staffOn("staff_test"))) results.push(OFF);
+    else if (s) results.push(await send(db, [s as Sub], {
       title: "Bildirimler açık",
       body: s.role === "admin" ? "Bu cihaz, Bildirim Ayarları'nda seçtiğiniz durumlarda bildirim alacak." : "Bu cihaz nöbet dönemi ve görevlendirme bildirimlerini alacak.",
       url: s.role === "admin" ? "index.html" : "personel.html", tag: "test", icon: s.role === "admin" ? "admin-icon-192.png" : "icon-192.png",
@@ -85,7 +89,8 @@ Deno.serve(async (req) => {
   } else if (ev.type === "period_open" && ev.period_id) {
     // Yeni dönem açıldı → asistan cihazları (yalnızca aktif asistanlar)
     const { data: p } = await db.from("request_periods").select("title, is_open, start_date, end_date").eq("id", ev.period_id).maybeSingle();
-    if (p && p.is_open) {
+    if (p && p.is_open && !(await staffOn("staff_period_open"))) results.push(OFF);
+    else if (p && p.is_open) {
       const { data: act } = await db.from("assistants").select("id").eq("is_active", true);
       results.push(await send(db, await subsOf("staff", (act ?? []).map((a) => a.id)), {
         title: "Nöbet istekleri açıldı",
@@ -105,7 +110,7 @@ Deno.serve(async (req) => {
       results.push(await send(db, await subsOf("admin"), {
         title: "Şifre kodu talebi",
         body: `${a.username ?? "?"} (${a.full_name ?? ""}) kod istedi · ${when} · Talep no ${r.short_no} · ` +
-          (r.code_delivered ? "Kod kendi cihazına otomatik gönderildi" + (/^\d{4,8}$/.test(String(ev.code ?? "")) ? ": " + ev.code : "") + "." : "Kayıtlı cihazı olmadığı için kod gönderilemedi; Kod Talepleri'nden üretin."),
+          (r.code_delivered ? "Kod kendi cihazına otomatik gönderildi" + (/^\d{4,8}$/.test(String(ev.code ?? "")) ? ": " + ev.code : "") + "." : "Kod cihazına gönderilemedi (kayıtlı cihazı yok veya kullanıcıya kod bildirimi kapalı); Kod Talepleri'nden üretin."),
         url: `index.html#kod-talebi=${r.id}`, tag: "kodtalep-" + r.id, icon: "admin-icon-192.png",
       }));
     }
@@ -113,7 +118,8 @@ Deno.serve(async (req) => {
     // "Kod İste" → otomatik kod, KİŞİNİN KENDİ kayıtlı cihazlarına (çıkış yapılmış olanlar dahil). Başka kullanıcıya gitmez.
     const { data: r } = await db.from("code_requests").select("id, short_no, status, assistant_id, assistants(username, is_active)").eq("id", ev.request_id).maybeSingle();
     const a = (r as any)?.assistants;
-    if (r && r.status === "code_issued" && a?.is_active && a.username) {
+    if (!(await staffOn("staff_own_code"))) results.push(OFF); // kapalıysa talep yöneticiye kalır, kodu yönetici üretir
+    else if (r && r.status === "code_issued" && a?.is_active && a.username) {
       const fill = `#kod=${ev.code}&u=${encodeURIComponent(a.username)}`;
       results.push(await send(db, await subsOf("staff", [r.assistant_id], true), {
         title: "Şifre sıfırlama kodunuz",
@@ -127,7 +133,8 @@ Deno.serve(async (req) => {
     const { data: r } = await db.from("code_requests").select("id, short_no, status, push_endpoint, push_p256dh, push_auth, assistants(username, is_active)")
       .eq("id", ev.request_id).maybeSingle();
     const a = (r as any)?.assistants;
-    if (r && r.status === "code_issued" && r.push_endpoint && r.push_p256dh && r.push_auth && a?.is_active) {
+    if (!(await staffOn("staff_request_code"))) results.push(OFF); // kapalıysa kod yalnızca yöneticiye gösterilir
+    else if (r && r.status === "code_issued" && r.push_endpoint && r.push_p256dh && r.push_auth && a?.is_active) {
       const fill = `#kod=${ev.code}&u=${encodeURIComponent(a.username)}`;
       const payload = {
         title: "Şifre sıfırlama kodunuz",
@@ -147,7 +154,8 @@ Deno.serve(async (req) => {
   } else if (ev.type === "announce" && ev.announcement_id) {
     // Yönetici duyurusu → tüm veya seçilen aktif asistanların cihazları; dokununca personel sayfasında tam metin
     const { data: an } = await db.from("announcements").select("id, title, body, target_all, target_ids").eq("id", ev.announcement_id).maybeSingle();
-    if (an) {
+    if (an && !(await staffOn("staff_announce"))) results.push(OFF);
+    else if (an) {
       const { data: act } = await db.from("assistants").select("id").eq("is_active", true);
       const ids = (act ?? []).map((a) => a.id).filter((id) => an.target_all || (an.target_ids ?? []).includes(id));
       const open = "#duyuru=" + an.id;
@@ -161,7 +169,8 @@ Deno.serve(async (req) => {
     // Son Dakika İzni: yöneticinin "Kullanıcılara Bildirim Gönder" düğmesi → görevlendirilen asistan
     const { data: row } = await db.from("app_settings").select("value").eq("key", "son_dakika").maybeSingle();
     const rec = ((row?.value as any)?.records ?? []).find((x: any) => x && x.id === ev.record_id);
-    if (rec && rec.confirmed && rec.sub && rec.date) {
+    if (rec && rec.confirmed && rec.sub && rec.date && !(await staffOn("staff_son_dakika"))) results.push(OFF);
+    else if (rec && rec.confirmed && rec.sub && rec.date) {
       const { data: all } = await db.from("assistants").select("id, full_name").eq("is_active", true);
       const a = (all ?? []).find((x) => lc(x.full_name) === lc(rec.sub));
       if (!a) results.push({ ok: 0, matched: false });
