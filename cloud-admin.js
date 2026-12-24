@@ -319,6 +319,8 @@
     if (typeof window.__nobetApplyDefinitions === 'function') {
       try { window.__nobetApplyDefinitions(derived); } catch (e) { console.error('Tanımlar uygulanamadı', e); }
     }
+    // Görev Yeri Sayacı: adı değişen birimin sayıları / birleştirmeleri yeni ada taşınır; açıksa tablo yenilenir
+    try { pcRename((derived.renames.work || []).concat(derived.renames.special || [])); pcRefresh(); } catch (e) {}
   }
 
   function minimalCache(d) {
@@ -684,6 +686,7 @@
       try { pushDutySoon(before); } catch (e) {}
       try { pushDataSoon(); } catch (e) {}
       try { archiveAppSoon(); } catch (e) {}
+      try { pcRefresh(); } catch (e) {}
       return out;
     };
     wrapped.__ncHooked = true;
@@ -1788,6 +1791,27 @@
       var ok = await pcSave(function (v) { if (pcSnapKey(v.months[mk]) === pcSnapKey(snap)) return false; v.months[mk] = snap; }, true);
       if (ok) { S._pcRec = key; renderPlaceCounter(); }
     } catch (e) { console.warn('Görev Yeri Sayacı güncellenemedi:', e); }
+  }
+  // Sayaç açıksa yeniden çizilir (yeni eklenen / silinen görev yerleri sütunlara hemen yansır; birleştirmeler korunur)
+  function pcRefresh() { var m = $('ncPlaceCounterModal'); if (m && m.style.display === 'flex' && S.pc && !S.pc.error) renderPlaceCounter(); }
+  // Birim adı değişince eski adla kayıtlı sayılar, aylar, ortak sütun üyeliği ve gizleme yeni ada geçer (tekrar çalışsa da zararsız)
+  function pcRename(pairs) {
+    pairs = (pairs || []).filter(function (x) { return x && x[0] && x[1] && x[0] !== x[1]; });
+    if (!pairs.length || !S.isAdmin || !C.configured) return;
+    pcSave(function (v) {
+      var ch = false;
+      pairs.forEach(function (x) {
+        var a = x[0], b = x[1];
+        Object.keys(v.base).forEach(function (id) { var m = v.base[id]; if (m && Object.prototype.hasOwnProperty.call(m, a)) { m[b] = pcNum(m[b]) + pcNum(m[a]); delete m[a]; ch = true; } });
+        Object.keys(v.months).forEach(function (mk) { var mm = v.months[mk] || {}; Object.keys(mm).forEach(function (id) {
+          var l = mm[id] || [], i = l.indexOf(a); if (i < 0) return;
+          l.splice(i, 1); if (l.indexOf(b) < 0) l.push(b); l.sort(); ch = true;
+        }); });
+        v.groups.forEach(function (g) { var l = g.members || [], i = l.indexOf(a); if (i < 0) return; if (l.indexOf(b) < 0) l[i] = b; else l.splice(i, 1); ch = true; });
+        var hi = v.hidden.indexOf(a); if (hi >= 0) { v.hidden.splice(hi, 1); if (v.hidden.indexOf(b) < 0) v.hidden.push(b); ch = true; }
+      });
+      if (!ch) return false;
+    }, true).then(pcRefresh);
   }
   function pcIn(arr, x) { return (arr || []).indexOf(x) >= 0; }
   // Sütunlar: programdaki görev yerleri + eskiden kayıtlı olanlar; ortak sütunlar ilk üyesinin yerinde
