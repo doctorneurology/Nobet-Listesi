@@ -1252,6 +1252,7 @@
         var w = window.generateReadOnlyJokerTable();
         if (w && w.trim()) archivePut(mk, 'workplaces', '<h1>' + esc(monthTitleOf(mk) + ' Görev Yerleri Listesi') + '</h1>' + w, ARCH_TABLE_CSS);
       }
+      pcRecordMonth(mk); // Görev Yeri Sayacı: bu ayın görev yerleri
     } catch (e) { console.warn('Eski nöbet kaydı hazırlanamadı:', e); }
   }
   // Bir dönemin istek listesi (çıktıdaki tabloyla aynı)
@@ -1716,6 +1717,248 @@
     saveNotifySettings(v);
   }
 
+  // ------------------------------------------------------------------ Görev Yeri Sayacı (app_settings 'place_counter', yalnızca yönetici)
+  // Her asistanın hangi görev yerinde kaç ay çalıştığı. Toplam = elle girilen düzeltme + programdan otomatik alınan aylar.
+  // value = { base: {asistanId: {yer: sayı}}, adj: {asistanId: {'g:<id>': sayı}}, months: {'YYYY-MM': {asistanId: [yer]}},
+  //           off: ['YYYY-MM'] (sayıma katılmayan aylar), hidden: [yer | 'g:<id>'], groups: [{id, name, members: [yer]}] }
+  // Elle yazılan sayı her zaman son karardır: kayıt, o anki otomatik ay sayısı düşülerek düzeltme olarak tutulur.
+  var PC_KEY = 'place_counter';
+  function pcEmpty() { return { base: {}, adj: {}, months: {}, off: [], hidden: [], groups: [] }; }
+  function pcNorm(v) {
+    var o = pcEmpty(); v = v && typeof v === 'object' ? v : {};
+    Object.keys(o).forEach(function (k) { if (v[k] != null && typeof v[k] === typeof o[k] && Array.isArray(v[k]) === Array.isArray(o[k])) o[k] = v[k]; });
+    return o;
+  }
+  function pcClone(v) { return JSON.parse(JSON.stringify(v)); }
+  async function pcLoad() {
+    var r = await C.getClient().from('app_settings').select('*').eq('key', PC_KEY).maybeSingle();
+    if (r.error) throw r.error;
+    S.pc = { row: r.data || null, value: pcNorm(r.data && r.data.value) };
+    return S.pc;
+  }
+  // Değişiklikler sırayla, her seferinde güncel kayıt üzerine uygulanır (başka cihazdaki değişiklik ezilmez).
+  function pcSave(mutate, silent) {
+    S._pcQ = (S._pcQ || Promise.resolve()).then(async function () {
+      var c = C.getClient();
+      for (var attempt = 0; attempt < 3; attempt++) {
+        var st = await pcLoad(), v = pcClone(st.value);
+        if (mutate(v) === false) return true;
+        var r = st.row ? await c.from('app_settings').update({ value: v }).eq('key', PC_KEY).eq('version', st.row.version).select()
+                       : await c.from('app_settings').insert({ key: PC_KEY, value: v }).select();
+        if (!r.error && r.data && r.data.length) { S.pc = { row: r.data[0], value: pcNorm(r.data[0].value) }; return true; }
+        if (r.error && !/duplicate|23505/i.test(String(r.error.message || r.error.code))) throw r.error;
+      }
+      throw new Error('Kayıt başka bir oturumda değişti; lütfen tekrar deneyin.');
+    }).catch(function (e) { if (silent) console.warn('Görev Yeri Sayacı:', e); else alertBox('Kaydedilemedi', C.friendlyError(e)); return false; });
+    return S._pcQ;
+  }
+  function pcAssistants() {
+    return ((S.defs && S.defs.assistants) || []).filter(function (a) { return a.is_active; }).sort(byOrder);
+  }
+  // Programdaki (3. Çalışma Yerleri → Görev Yerleri) güncel ayın görev yeri listesi: { asistanId: [yer] }
+  /* global workplaceUnits, getWorkplacePeople */
+  function pcProgramPlaces() {
+    try { return (typeof workplaceUnits !== 'undefined' && Array.isArray(workplaceUnits)) ? workplaceUnits.filter(function (u) { return u && u !== 'Joker'; }) : []; }
+    catch (e) { return []; }
+  }
+  function pcSnapshot() {
+    if (typeof getWorkplacePeople !== 'function') return null;
+    var byName = {}; ((S.defs && S.defs.assistants) || []).forEach(function (a) { byName[String(a.full_name || '').trim()] = a.id; });
+    var out = {}, n = 0;
+    pcProgramPlaces().forEach(function (u) {
+      var p = null; try { p = getWorkplacePeople(u); } catch (e) {}
+      ((p && p.combined) || []).forEach(function (name) {
+        var id = byName[String(name || '').trim()]; if (!id) return;
+        (out[id] = out[id] || []); if (out[id].indexOf(u) < 0) { out[id].push(u); n++; }
+      });
+    });
+    Object.keys(out).forEach(function (k) { out[k].sort(); });
+    return n ? out : null;
+  }
+  function pcSnapKey(o) { return JSON.stringify(Object.keys(o || {}).sort().map(function (k) { return [k, o[k]]; })); }
+  // Programda o ayın görev yerleri değiştikçe sayaç kendiliğinden güncellenir (Eski Nöbet Kayıtları ile birlikte çalışır).
+  async function pcRecordMonth(mk) {
+    if (!S.isAdmin || !C.configured || !/^\d{4}-\d{2}$/.test(mk || '')) return;
+    var snap = pcSnapshot(); if (!snap) return;
+    var key = mk + '|' + pcSnapKey(snap);
+    if (S._pcRec === key) return;
+    try {
+      if (!S.pc) await pcLoad();
+      if (pcSnapKey(S.pc.value.months[mk]) === pcSnapKey(snap)) { S._pcRec = key; return; }
+      var ok = await pcSave(function (v) { if (pcSnapKey(v.months[mk]) === pcSnapKey(snap)) return false; v.months[mk] = snap; }, true);
+      if (ok) { S._pcRec = key; renderPlaceCounter(); }
+    } catch (e) { console.warn('Görev Yeri Sayacı güncellenemedi:', e); }
+  }
+  function pcIn(arr, x) { return (arr || []).indexOf(x) >= 0; }
+  // Sütunlar: programdaki görev yerleri + eskiden kayıtlı olanlar; ortak sütunlar ilk üyesinin yerinde
+  function pcAllPlaces(v) {
+    var seen = {}, out = [];
+    function add(p) { if (p && !seen[p]) { seen[p] = 1; out.push(p); } }
+    pcProgramPlaces().forEach(add);
+    Object.keys(v.months).sort().forEach(function (mk) { var m = v.months[mk] || {}; Object.keys(m).forEach(function (id) { (m[id] || []).forEach(add); }); });
+    Object.keys(v.base).forEach(function (id) { Object.keys(v.base[id] || {}).forEach(add); });
+    v.groups.forEach(function (g) { (g.members || []).forEach(add); });
+    return out;
+  }
+  function pcColumns(v, withHidden) {
+    var inGroup = {}, cols = [], done = {};
+    v.groups.forEach(function (g) { (g.members || []).forEach(function (m) { inGroup[m] = g; }); });
+    pcAllPlaces(v).forEach(function (p) {
+      var g = inGroup[p];
+      if (g) { if (done[g.id]) return; done[g.id] = 1; cols.push({ key: 'g:' + g.id, name: g.name, members: g.members.slice(), group: g }); }
+      else cols.push({ key: p, name: p, members: [p] });
+    });
+    return withHidden ? cols : cols.filter(function (c) { return !pcIn(v.hidden, c.key); });
+  }
+  function pcAuto(v, id, members) {
+    var n = 0;
+    Object.keys(v.months).forEach(function (mk) {
+      if (pcIn(v.off, mk)) return;
+      var list = (v.months[mk] || {})[id] || [];
+      if (members.some(function (m) { return list.indexOf(m) >= 0; })) n++;
+    });
+    return n;
+  }
+  function pcNum(x) { x = Number(x); return isFinite(x) ? x : 0; }
+  function pcBaseSum(v, id, members) { var b = v.base[id] || {}; return members.reduce(function (s, m) { return s + pcNum(b[m]); }, 0); }
+  function pcTotal(v, id, col) {
+    var t = pcBaseSum(v, id, col.members) + pcAuto(v, id, col.members);
+    if (col.group) t += pcNum((v.adj[id] || {})[col.key]);
+    return Math.round(t * 10) / 10;
+  }
+  function pcFmt(n) { return n ? String(n).replace('.', ',') : ''; }
+
+  function openPlaceCounter() {
+    ensureModal('ncPlaceCounterModal', '<div class="modal-content nc-pc-modal">' +
+      '<div class="modal-header"><h2><i class="fas fa-table" style="color:#0ea5e9"></i> Görev Yeri Sayacı</h2><span class="close-modal" onclick="NobetCloud.close(\'ncPlaceCounterModal\')">&times;</span></div>' +
+      '<div id="ncPcBody"><div class="nc-empty"><i class="fas fa-spinner fa-spin"></i> Yükleniyor…</div></div></div>');
+    $('ncPlaceCounterModal').style.zIndex = 4000; // Admin Paneli'nin üstünde açılır
+    S.pcView = 'table';
+    show('ncPlaceCounterModal');
+    (async function () {
+      try {
+        await pcLoad();
+        var mk = appMonthKey(); if (mk) await pcRecordMonth(mk); // açılışta bu ayın listesi de işlenir
+      } catch (e) { S.pc = { error: C.friendlyError(e) }; }
+      renderPlaceCounter();
+    })();
+  }
+  function renderPlaceCounter() {
+    var box = $('ncPcBody'); if (!box || !S.pc) return;
+    var fo = document.activeElement; // bir kutuya yazılırken tablo yeniden çizilmez (imleç kaybolmasın)
+    if (fo && fo.classList && fo.classList.contains('nc-pc-in') && box.contains(fo)) { S._pcLater = true; return; }
+    S._pcLater = false;
+    if (S.pc.error) { box.innerHTML = '<div class="nc-warn">' + esc(S.pc.error) + '</div>'; return; }
+    var v = S.pc.value;
+    if (S.pcView === 'cols') { box.innerHTML = pcColsHtml(v); return; }
+    var cols = pcColumns(v), list = pcAssistants();
+    var months = Object.keys(v.months).sort();
+    var mOn = months.filter(function (m) { return !pcIn(v.off, m); });
+    var h = '<div class="nc-toolbar"><button class="btn btn-dark" onclick="NobetCloud.pcView(\'cols\')"><i class="fas fa-columns"></i> Sütunları Düzenle (gizle / ortak say)</button></div>' +
+      '<p class="nc-hint"><i class="fas fa-info-circle"></i> Kutulara her asistanın o görev yerinde kaç ay çalıştığını yazın (ör. 3 veya 1,5). ' +
+      'Her ay 3. Çalışma Yerleri sayfasındaki <b>Görev Yerleri</b> listesi kendiliğinden eklenir (o aydaki görev yeri için +1 ay). ' +
+      'Yazdığınız sayı her zaman son karardır. Bir ayı saymak istemezseniz aşağıdan çıkarabilirsiniz.</p>';
+    h += '<div class="nc-pc-months"><b>Otomatik eklenen aylar:</b> ' + (months.length ? months.map(function (m) {
+      var on = !pcIn(v.off, m);
+      return '<label class="nc-pc-month' + (on ? '' : ' off') + '" title="' + (on ? 'Sayıma dahil; çıkarmak için işareti kaldırın' : 'Sayıma dahil değil') + '"><input type="checkbox" ' + (on ? 'checked' : '') + ' onchange="NobetCloud.pcMonth(\'' + m + '\',this.checked)"> ' + esc(monthTitleOf(m)) + '</label>';
+    }).join('') : '<span class="nc-hint" style="margin:0">Henüz yok. Programda bir ayın Görev Yerleri listesi oluşunca burada görünür.</span>') +
+      (months.length ? ' <span class="nc-hint" style="margin:0">(' + mOn.length + ' ay sayılıyor)</span>' : '') + '</div>';
+    if (!list.length) { box.innerHTML = h + '<div class="nc-empty">Aktif asistan yok.</div>'; return; }
+    if (!cols.length) { box.innerHTML = h + '<div class="nc-empty">Görünen görev yeri yok. "Sütunları Düzenle"den açabilirsiniz.</div>'; return; }
+    h += '<div class="nc-pc-wrap"><table class="nc-pc-table"><thead><tr><th class="nc-pc-name">Asistan</th>' + cols.map(function (c) {
+      return '<th title="' + esc(c.group ? 'Ortak sütun: ' + c.members.join(' + ') : c.name) + '">' + esc(c.name) + (c.group ? ' <i class="fas fa-link" style="opacity:.6;font-size:.7em"></i>' : '') + '</th>';
+    }).join('') + '</tr></thead><tbody>' + list.map(function (a) {
+      return '<tr><th class="nc-pc-name">' + esc(a.full_name) + '</th>' + cols.map(function (c) {
+        var t = pcTotal(v, a.id, c), au = pcAuto(v, a.id, c.members);
+        return '<td><input class="nc-pc-in" inputmode="decimal" maxlength="5" value="' + pcFmt(t) + '" placeholder="0" data-a="' + esc(a.id) + '" data-c="' + esc(c.key) + '"' +
+          ' title="' + esc(a.full_name + ' · ' + c.name + (au ? ' · otomatik eklenen: ' + au + ' ay' : '')) + '"' +
+          ' onfocus="this.select()" onkeydown="if(event.key===\'Enter\')this.blur()" onchange="NobetCloud.pcSet(this)" onblur="NobetCloud.pcBlur()"></td>';
+      }).join('') + '</tr>';
+    }).join('') + '</tbody></table></div>';
+    box.innerHTML = h;
+  }
+  function pcColsHtml(v) {
+    var cols = pcColumns(v, true), free = cols.filter(function (c) { return !c.group; });
+    var h = '<button type="button" class="btn btn-ghost nc-ghost nc-notify-back" onclick="NobetCloud.pcView(\'table\')"><i class="fas fa-arrow-left"></i> Tabloya dön</button>' +
+      '<h3 class="nc-h3">Görünen sütunlar</h3><p class="nc-hint"><i class="fas fa-eye-slash"></i> İşareti kaldırdığınız görev yeri tabloda gizlenir; sayıları silinmez, yeniden işaretleyince geri gelir.</p>' +
+      '<div class="nc-pc-chips">' + cols.map(function (c) {
+        var on = !pcIn(v.hidden, c.key);
+        return '<label class="nc-pc-chip' + (on ? '' : ' off') + '"><input type="checkbox" ' + (on ? 'checked' : '') + ' data-c="' + esc(c.key) + '" onchange="NobetCloud.pcHide(this.getAttribute(\'data-c\'),!this.checked)"> ' + esc(c.name) + (c.group ? ' <i class="fas fa-link" style="opacity:.6"></i>' : '') + '</label>';
+      }).join('') + '</div>';
+    h += '<h3 class="nc-h3">Ortak sayılan sütunlar</h3><p class="nc-hint"><i class="fas fa-link"></i> Birkaç görev yerini tek sütunda birlikte saydırabilirsiniz (ör. Pol-1 + Pol-2 + Pol-3 → Poliklinik). Aynı ay birden çok üyede çalışan asistan o ay için 1 ay sayılır. Ortak sütunu ayırınca her yer eski sayısına döner.</p>';
+    h += v.groups.length ? v.groups.map(function (g) {
+      return '<div class="nc-pc-group"><b>' + esc(g.name) + '</b> <span class="nc-hint" style="margin:0">' + esc((g.members || []).join(' + ')) + '</span>' +
+        '<button class="btn btn-ghost nc-ghost" data-g="' + esc(g.id) + '" onclick="NobetCloud.pcUngroup(this.getAttribute(\'data-g\'))"><i class="fas fa-unlink"></i> Ayır</button></div>';
+    }).join('') : '<p class="nc-hint">Ortak sütun yok.</p>';
+    h += '<div class="nc-subbox" style="margin-top:8px"><b>Yeni ortak sütun</b><div class="nc-toolbar" style="margin:6px 0"><input class="nc-input" id="ncPcGroupName" maxlength="40" placeholder="Sütun adı (ör. Poliklinik)"></div>' +
+      '<div class="nc-pc-chips" id="ncPcGroupPick">' + (free.length ? free.map(function (c) {
+        return '<label class="nc-pc-chip"><input type="checkbox" value="' + esc(c.key) + '"> ' + esc(c.name) + '</label>';
+      }).join('') : '<span class="nc-hint">Seçilebilecek görev yeri yok.</span>') + '</div>' +
+      '<div class="nc-toolbar" style="margin-top:8px"><button class="btn btn-success" id="ncPcGroupBtn" onclick="NobetCloud.pcGroup()"><i class="fas fa-link"></i> Ortak sütun oluştur</button></div></div>';
+    return h;
+  }
+  function pcParse(raw) {
+    var s = String(raw == null ? '' : raw).trim().replace(',', '.');
+    if (s === '') return 0;
+    if (!/^\d{1,3}(\.\d)?$/.test(s)) return null;
+    return Number(s);
+  }
+  function pcSet(el) {
+    var id = el.getAttribute('data-a'), key = el.getAttribute('data-c'), n = pcParse(el.value);
+    if (n === null) { alertBox('Geçersiz sayı', 'Ay sayısını 0 ile 999 arasında yazın (ör. 3 veya 1,5).'); renderPlaceCounter(); return; }
+    el.disabled = true;
+    pcSave(function (v) {
+      var col = pcColumns(v, true).filter(function (c) { return c.key === key; })[0];
+      if (!col) return false;
+      if (pcTotal(v, id, col) === n) return false;
+      if (col.group) {
+        var rest = Math.round((n - pcBaseSum(v, id, col.members) - pcAuto(v, id, col.members)) * 10) / 10;
+        v.adj[id] = v.adj[id] || {};
+        if (rest) v.adj[id][key] = rest; else delete v.adj[id][key];
+      } else {
+        var b = Math.round((n - pcAuto(v, id, col.members)) * 10) / 10;
+        v.base[id] = v.base[id] || {};
+        if (b) v.base[id][key] = b; else delete v.base[id][key];
+      }
+    }).then(function (ok) {
+      // Yalnızca bu kutu güncellenir; başka kutuya geçilmişse imleç yerinde kalır
+      el.disabled = false;
+      var v = S.pc && S.pc.value, col = v && pcColumns(v, true).filter(function (c) { return c.key === key; })[0];
+      if (col) el.value = pcFmt(pcTotal(v, id, col));
+      if (ok) toast('Kaydedildi', 'ok');
+    });
+  }
+  function pcBlur() { setTimeout(function () { if (S._pcLater) renderPlaceCounter(); }, 0); }
+  function pcMonth(mk, on) {
+    pcSave(function (v) { v.off = v.off.filter(function (x) { return x !== mk; }); if (!on) v.off.push(mk); }).then(renderPlaceCounter);
+  }
+  function pcHide(key, hide) {
+    pcSave(function (v) { v.hidden = v.hidden.filter(function (x) { return x !== key; }); if (hide) v.hidden.push(key); }).then(renderPlaceCounter);
+  }
+  function pcGroup() {
+    var name = String(($('ncPcGroupName') || {}).value || '').trim();
+    var picks = Array.prototype.slice.call(document.querySelectorAll('#ncPcGroupPick input:checked')).map(function (x) { return x.value; });
+    if (!name) { alertBox('Ad gerekli', 'Ortak sütun için bir ad yazın.'); return; }
+    if (picks.length < 2) { alertBox('En az iki görev yeri', 'Ortak saymak için en az iki görev yeri seçin.'); return; }
+    var btn = $('ncPcGroupBtn'); if (btn) btn.disabled = true;
+    pcSave(function (v) {
+      var used = {}; v.groups.forEach(function (g) { (g.members || []).forEach(function (m) { used[m] = 1; }); });
+      var mem = picks.filter(function (p) { return !used[p]; }); if (mem.length < 2) return false;
+      v.groups.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name, members: mem });
+    }).then(function (ok) { renderPlaceCounter(); if (ok) toast('Ortak sütun oluşturuldu', 'ok'); });
+  }
+  function pcUngroup(gid) {
+    var g = S.pc && S.pc.value.groups.filter(function (x) { return x.id === gid; })[0]; if (!g) return;
+    confirmBox('Ortak sütunu ayır', '"' + g.name + '" ortak sütunu ayrılacak; ' + g.members.join(', ') + ' yeniden ayrı sütunlarda kendi sayılarıyla görünecek. Ortak sütuna elle yazılan düzeltmeler kaldırılır. Devam edilsin mi?', function () {
+      pcSave(function (v) {
+        var k = 'g:' + gid;
+        v.groups = v.groups.filter(function (x) { return x.id !== gid; });
+        v.hidden = v.hidden.filter(function (x) { return x !== k; });
+        Object.keys(v.adj).forEach(function (id) { if (v.adj[id]) delete v.adj[id][k]; });
+      }).then(renderPlaceCounter);
+    });
+  }
+
   // ------------------------------------------------------------------ İstekleri Düzenle (istenen gün alma açık/kapalı, kişi bazında)
   async function loadReqSettings() {
     var r = await C.getClient().from('app_settings').select('*').eq('key', 'request_settings').maybeSingle();
@@ -1888,7 +2131,8 @@
     }
     // Asistan listesi (aktif ve pasif tek listede, ekleme kutusu içinde) ve yanında Kıdem Düzenle
     h += '<div class="nc-toolbar"><button class="btn btn-dark" onclick="NobetCloud.toggleAsList()"><i class="fas ' + (S.showAsList ? 'fa-chevron-up' : 'fa-chevron-down') + '"></i> Asistan Listesi <span class="nc-count" style="background:#fff;color:#0f172a">' + list.length + '</span></button>' +
-      '<button class="btn btn-dark" onclick="NobetCloud.toggleSeniority()"><i class="fas ' + (S.showSeniority ? 'fa-chevron-up' : 'fa-sort-amount-down') + '"></i> Kıdem Düzenle</button></div>';
+      '<button class="btn btn-dark" onclick="NobetCloud.toggleSeniority()"><i class="fas ' + (S.showSeniority ? 'fa-chevron-up' : 'fa-sort-amount-down') + '"></i> Kıdem Düzenle</button>' +
+      '<button class="btn" style="background:#0ea5e9;color:#fff" onclick="NobetCloud.openPlaceCounter()" title="Her asistanın hangi görev yerinde kaç ay çalıştığı"><i class="fas fa-table"></i> Görev Yeri Sayacı</button></div>';
     if (S.showSeniority) h += '<div class="nc-subbox" style="margin-bottom:10px"><h3 class="nc-h3" style="margin-top:0">Kıdem Sırası</h3>' + renderSeniority() + '</div>';
     if (S.showAsList) {
       h += '<div class="nc-subbox">' +
@@ -3419,6 +3663,21 @@
       '.nc-arch-tip.open{display:block}@media (hover:hover){.nc-arch-info:hover .nc-arch-tip{display:block}.nc-arch-tipx{display:none}}',
       '.nc-arch-tipx{position:absolute;top:4px;right:8px;border:none;background:none;color:#cbd5e1;font-size:1.3rem;cursor:pointer;line-height:1}',
       '.nc-notify-home{display:flex;flex-direction:column;gap:12px}',
+      '.nc-pc-modal{max-width:min(1200px,96vw);width:96vw}',
+      '.nc-pc-wrap{overflow:auto;max-height:62vh;border:1px solid #e2e8f0;border-radius:10px;-webkit-overflow-scrolling:touch}',
+      '.nc-pc-table{border-collapse:separate;border-spacing:0;font-size:.85rem;min-width:100%}',
+      '.nc-pc-table th,.nc-pc-table td{border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;padding:4px;text-align:center;white-space:nowrap}',
+      '.nc-pc-table thead th{position:sticky;top:0;background:#f1f5f9;z-index:2;font-weight:700;padding:8px 6px;color:#0f172a}',
+      '.nc-pc-table .nc-pc-name{position:sticky;left:0;background:#fff;z-index:1;text-align:left;font-weight:600;padding:4px 10px;max-width:180px;overflow:hidden;text-overflow:ellipsis}',
+      '.nc-pc-table thead .nc-pc-name{z-index:3;background:#f1f5f9}.nc-pc-table tbody tr:hover td,.nc-pc-table tbody tr:hover .nc-pc-name{background:#f8fafc}',
+      '.nc-pc-in{width:48px;padding:5px 2px;border:1px solid #cbd5e1;border-radius:6px;text-align:center;font:inherit;font-weight:700;color:#0f172a;background:#fff}',
+      '@media (max-width:520px){.nc-pc-table .nc-pc-name{max-width:110px;padding:4px 6px;font-size:.8rem}.nc-pc-modal{width:100vw;max-width:100vw}}',
+      '.nc-pc-in:focus{outline:2px solid #0ea5e9;border-color:#0ea5e9}.nc-pc-in::placeholder{color:#cbd5e1;font-weight:400}.nc-pc-in:disabled{opacity:.6}',
+      '.nc-pc-months{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px;font-size:.85rem}',
+      '.nc-pc-month,.nc-pc-chip{display:inline-flex;align-items:center;gap:5px;border:1px solid #bae6fd;background:#f0f9ff;border-radius:999px;padding:3px 10px;cursor:pointer;font-size:.82rem}',
+      '.nc-pc-month.off,.nc-pc-chip.off{background:#f8fafc;border-color:#e2e8f0;color:#94a3b8;text-decoration:line-through}',
+      '.nc-pc-month input,.nc-pc-chip input{width:15px;height:15px;margin:0}.nc-pc-chips{display:flex;flex-wrap:wrap;gap:6px}',
+      '.nc-pc-group{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid #e2e8f0;border-radius:10px;padding:8px 10px;margin:6px 0}.nc-pc-group .btn{margin-left:auto}',
       '.nc-notify-big{display:flex;align-items:center;gap:14px;width:100%;text-align:left;border:1px solid #cbd5e1;border-radius:14px;padding:18px 16px;background:#f8fafc;cursor:pointer;font:inherit;color:#0f172a}',
       '.nc-notify-big:hover{border-color:#94a3b8;background:#f1f5f9}',
       '.nc-notify-big>i:first-child{font-size:1.5rem;color:var(--primary);width:32px;text-align:center}',
@@ -3524,6 +3783,8 @@
     // Test kancası: verilen istek satırlarıyla aktarım önizlemesini hesaplar (hiçbir şeyi kaydetmez)
     _setMsgRows: function (rows) { S.msg.rows = rows; },
     _previewImport: function (rows, opts) { var old = S.msg.rows; S.msg.rows = rows; try { return planCalendarImport(false, opts); } finally { S.msg.rows = old; } },
+    openPlaceCounter: openPlaceCounter, pcSet: pcSet, pcBlur: pcBlur, pcMonth: pcMonth, pcHide: pcHide, pcGroup: pcGroup, pcUngroup: pcUngroup,
+    pcView: function (v) { S.pcView = v; renderPlaceCounter(); },
     toggleSeniority: function () { S.showSeniority = !S.showSeniority; renderPanel(); },
     senMove: function (i, dir) { var o = seniorityState().order; if (o[i]) seniorityMove(o[i], dir); },
     senTie: function (i) { var o = seniorityState().order; if (o[i]) seniorityTie(o[i]); },
