@@ -1638,7 +1638,7 @@
     return typeof v[key] === 'boolean' ? v[key] : (def ? def[1] : true);
   }
   function notifyOffMsg(what) {
-    return what + ' bildirimi Admin Paneli → Bildirim Ayarları → "Kullanıcıya giden bildirimler" bölümünde kapalı.';
+    return what + ' bildirimi Admin Paneli → Bildirim Ayarları → Kullanıcı Bildirim Ayarları bölümünde kapalı.';
   }
   function notifyValue() {
     var v = (S.notifySet && S.notifySet.value) || {}, o = {};
@@ -1652,8 +1652,13 @@
   }
   async function saveNotifySettings(value) {
     var c = C.getClient(), row = S.notifySet && S.notifySet.row;
-    var r = row ? await c.from('app_settings').update({ value: value }).eq('key', 'admin_notify').eq('version', row.version).select()
+    S.notifySaving = true; if (S.notifySet && !S.notifySet.error) S.notifySet.value = value; renderNotifySettings(); // yeni hâl hemen görünür
+    var r;
+    try {
+    r = row ? await c.from('app_settings').update({ value: value }).eq('key', 'admin_notify').eq('version', row.version).select()
                 : await c.from('app_settings').insert({ key: 'admin_notify', value: value }).select();
+    } catch (e) { r = { error: e }; }
+    S.notifySaving = false;
     if (r.error || !r.data || !r.data.length) { alertBox('Kaydedilemedi', r.error ? C.friendlyError(r.error) : 'Ayar başka bir oturumda değişti; güncel hâli yüklendi.'); return loadNotifySettings(); }
     S.notifySet = { row: r.data[0], value: r.data[0].value };
     renderNotifySettings();
@@ -1664,28 +1669,52 @@
       '<div class="modal-header"><h2><i class="fas fa-bell" style="color:var(--primary)"></i> Bildirim Ayarları</h2><span class="close-modal" onclick="NobetCloud.close(\'ncNotifySetModal\')">&times;</span></div>' +
       '<div id="ncNotifySetBody"><div class="nc-empty"><i class="fas fa-spinner fa-spin"></i> Yükleniyor…</div></div></div>');
     $('ncNotifySetModal').style.zIndex = 4000;
+    S.notifyView = null;
     show('ncNotifySetModal');
     loadNotifySettings();
   }
+  // Bildirim Ayarları: önce iki büyük düğme (Yönetici / Kullanıcı); seçilen bölümün ayarları açılır.
+  // Kaydedilirken anahtarlar kilitlenir; art arda dokunuşlar birbirine girmez. Ayar değiştirmek kimseye bildirim göndermez.
+  var NOTIFY_GROUPS = {
+    admin: { icon: 'fa-user-shield', title: 'Yönetici Bildirim Ayarları', sub: 'Yönetici cihazlarına gelen bildirimler',
+      hint: 'Bildirim almak istediğiniz durumları seçin. Ayar, bildirimleri açık olan bütün yönetici cihazları için geçerlidir. Bir cihazda bildirimleri açıp kapatmak için Admin Paneli üstündeki <b>Bildirimler</b> düğmesini kullanın.' },
+    staff: { icon: 'fa-users', title: 'Kullanıcı Bildirim Ayarları', sub: 'Asistanlara giden bildirimler',
+      hint: 'Kapattığınız bildirim hiçbir asistana gönderilmez. Ayarı değiştirmek kimseye bildirim göndermez.' }
+  };
+  function notifyOptsOf(g) { return NOTIFY_OPTS.filter(function (x) { return (x[4] === 'staff' ? 'staff' : 'admin') === g; }); }
   function renderNotifySettings() {
     var box = $('ncNotifySetBody'); if (!box) return;
     var st = S.notifySet; if (!st) return;
     if (st.error) { box.innerHTML = '<div class="nc-warn">' + esc(st.error) + '</div>'; return; }
-    var v = notifyValue();
-    var row = function (x) {
+    var v = notifyValue(), g = S.notifyView, dis = S.notifySaving ? ' disabled' : '';
+    if (!g || !NOTIFY_GROUPS[g]) {
+      box.innerHTML = '<div class="nc-notify-home">' + ['admin', 'staff'].map(function (k) {
+        var G = NOTIFY_GROUPS[k], opts = notifyOptsOf(k), on = opts.filter(function (x) { return v[x[0]]; }).length;
+        return '<button type="button" class="nc-notify-big" onclick="NobetCloud.notifyView(\'' + k + '\')"><i class="fas ' + G.icon + '"></i>' +
+          '<span><b>' + esc(G.title) + '</b><small>' + esc(G.sub) + ' · ' + on + ' / ' + opts.length + ' açık</small></span><i class="fas fa-chevron-right nc-notify-go"></i></button>';
+      }).join('') + '</div>';
+      return;
+    }
+    var G = NOTIFY_GROUPS[g], opts = notifyOptsOf(g);
+    var allOn = opts.every(function (x) { return v[x[0]]; });
+    var h = '<button type="button" class="btn btn-ghost nc-ghost nc-notify-back" onclick="NobetCloud.notifyView(null)"><i class="fas fa-arrow-left"></i> Geri</button>' +
+      '<h3 class="nc-notify-h"><i class="fas ' + G.icon + '"></i> ' + esc(G.title) + '</h3>' +
+      '<p class="nc-hint"><i class="fas fa-info-circle"></i> ' + G.hint + '</p>' +
+      '<label class="nc-switch-row nc-switch-all"><span><b>Tüm bildirimler</b><br><small>' + (allOn ? 'Hepsi açık. Kapatırsanız bu bölümdeki bütün bildirimler kapanır.' : 'Bir kısmı veya hepsi kapalı. Açarsanız bu bölümdeki bütün bildirimler açılır.') + '</small></span>' +
+      '<input type="checkbox" class="nc-switch" ' + (allOn ? 'checked' : '') + dis + ' onchange="NobetCloud.notifySetAll(\'' + g + '\',this.checked)"></label>';
+    h += opts.map(function (x) {
       return '<label class="nc-switch-row"><span><b>' + esc(x[2]) + '</b><br><small>' + esc(x[3]) + '</small></span>' +
-        '<input type="checkbox" class="nc-switch" ' + (v[x[0]] ? 'checked' : '') + ' onchange="NobetCloud.notifySet(\'' + x[0] + '\',this.checked)"></label>';
-    };
-    var h = '<h3 class="nc-notify-h"><i class="fas fa-user-shield"></i> Yöneticiye gelen bildirimler</h3>' +
-      '<p class="nc-hint"><i class="fas fa-info-circle"></i> Bildirim almak istediğiniz durumları seçin. Ayar, bildirimleri açık olan bütün yönetici cihazları için geçerlidir. ' +
-      'Bir cihazda bildirimleri açıp kapatmak için Admin Paneli üstündeki <b>Bildirimler</b> düğmesini kullanın.</p>';
-    h += NOTIFY_OPTS.filter(function (x) { return x[4] !== 'staff'; }).map(row).join('');
-    h += '<h3 class="nc-notify-h" style="margin-top:18px"><i class="fas fa-users"></i> Kullanıcıya giden bildirimler</h3>' +
-      '<p class="nc-hint"><i class="fas fa-info-circle"></i> Kapattığınız bildirim hiçbir asistana gönderilmez. Ayarı değiştirmek kimseye bildirim göndermez.</p>';
-    h += NOTIFY_OPTS.filter(function (x) { return x[4] === 'staff'; }).map(row).join('');
+        '<input type="checkbox" class="nc-switch" ' + (v[x[0]] ? 'checked' : '') + dis + ' onchange="NobetCloud.notifySet(\'' + x[0] + '\',this.checked)"></label>';
+    }).join('');
     box.innerHTML = h;
   }
-  function notifySet(k, on) { var v = notifyValue(); v[k] = !!on; saveNotifySettings(v); }
+  function notifyView(g) { S.notifyView = g || null; renderNotifySettings(); }
+  function notifySet(k, on) { if (S.notifySaving) return; var v = notifyValue(); v[k] = !!on; saveNotifySettings(v); }
+  function notifySetAll(g, on) {
+    if (S.notifySaving) return;
+    var v = notifyValue(); notifyOptsOf(g).forEach(function (x) { v[x[0]] = !!on; });
+    saveNotifySettings(v);
+  }
 
   // ------------------------------------------------------------------ İstekleri Düzenle (istenen gün alma açık/kapalı, kişi bazında)
   async function loadReqSettings() {
@@ -3389,6 +3418,14 @@
       '.nc-arch-tip{display:none;position:fixed;width:min(360px,82vw);background:#0f172a;color:#f8fafc;border-radius:10px;padding:12px 32px 12px 14px;font-size:.84rem;line-height:1.5;z-index:60;box-shadow:0 10px 25px rgba(0,0,0,.25);text-align:left}',
       '.nc-arch-tip.open{display:block}@media (hover:hover){.nc-arch-info:hover .nc-arch-tip{display:block}.nc-arch-tipx{display:none}}',
       '.nc-arch-tipx{position:absolute;top:4px;right:8px;border:none;background:none;color:#cbd5e1;font-size:1.3rem;cursor:pointer;line-height:1}',
+      '.nc-notify-home{display:flex;flex-direction:column;gap:12px}',
+      '.nc-notify-big{display:flex;align-items:center;gap:14px;width:100%;text-align:left;border:1px solid #cbd5e1;border-radius:14px;padding:18px 16px;background:#f8fafc;cursor:pointer;font:inherit;color:#0f172a}',
+      '.nc-notify-big:hover{border-color:#94a3b8;background:#f1f5f9}',
+      '.nc-notify-big>i:first-child{font-size:1.5rem;color:var(--primary);width:32px;text-align:center}',
+      '.nc-notify-big span{flex:1;display:flex;flex-direction:column;gap:3px}.nc-notify-big b{font-size:1.02rem}.nc-notify-big small{color:#64748b;font-size:.8rem}',
+      '.nc-notify-go{color:#94a3b8}',
+      '.nc-notify-back{margin:0 0 10px}',
+      '.nc-switch-all{background:#eef2ff;border-color:#c7d2fe;margin-bottom:6px}',
       '.nc-notify-h{font-size:.95rem;margin:0 0 6px;color:#0f172a;display:flex;align-items:center;gap:7px}',
       '.nc-switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;background:#f8fafc;cursor:pointer}',
       '.nc-switch-row small{color:#64748b;font-weight:400}',
@@ -3510,7 +3547,7 @@
     annPick: function (id, on) { if (on) S.annSel[id] = true; else delete S.annSel[id]; renderAnnList(); },
     annAll: function (on) { if (on) annVisible().forEach(function (a) { S.annSel[a.id] = true; }); else S.annSel = {}; renderAnnList(); },
     openReqSettings: openReqSettings, reqSetGlobal: reqSetGlobal, reqSetPerson: reqSetPerson,
-    openNotifySettings: openNotifySettings, notifySet: notifySet, staffNotifyOn: staffNotifyOn,
+    openNotifySettings: openNotifySettings, notifySet: notifySet, notifySetAll: notifySetAll, notifyView: notifyView, staffNotifyOn: staffNotifyOn,
     reqSetFilter: function (v) { S.reqQ = v; renderReqSettings(); },
     archOpen: archOpen, archDelete: archDelete, archUpload: archUpload, archUploadOpen: archUploadOpen, archInfo: archInfo, archTipPlace: archTipPlace,
     archYear: function (y) { S.archYear = y; renderPanel(); },

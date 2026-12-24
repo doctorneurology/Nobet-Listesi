@@ -71,7 +71,7 @@
     // Yönetici "Kullanıcıya giden bildirimler" bölümünde bu bildirimi kapattıysa gönderilmez
     var NC = window.NobetCloud;
     if (NC && NC.staffNotifyOn && !(await NC.staffNotifyOn('staff_son_dakika'))) {
-      C.dialog({ title: 'Bildirim gönderilmedi', cancelText: null, message: 'Son Dakika İzni bildirimi Admin Paneli → Bildirim Ayarları → "Kullanıcıya giden bildirimler" bölümünde kapalı. Göndermek için önce bu ayarı açın; kişiye kendiniz de haber verebilirsiniz.' });
+      C.dialog({ title: 'Bildirim gönderilmedi', cancelText: null, message: 'Son Dakika İzni bildirimi Admin Paneli → Bildirim Ayarları → Kullanıcı Bildirim Ayarları bölümünde kapalı. Göndermek için önce bu ayarı açın; kişiye kendiniz de haber verebilirsiniz.' });
       return;
     }
     var ok = await C.dialog({ title: 'Bildirim gönderilsin mi?', okText: 'Gönder',
