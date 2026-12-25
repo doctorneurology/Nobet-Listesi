@@ -3915,7 +3915,7 @@
       'input[type=date].nc-input{cursor:pointer}',
       '#ncLoginModal,#ncEditModal,#ncCodesModal,#ncNewPwModal,#ncAccModal,#ncImportModal{z-index:1100}',
       '.nc-copylink{background:#fff;border:1px solid #cbd5e1;border-radius:6px;width:26px;height:26px;cursor:pointer;color:#2563eb;display:inline-flex;align-items:center;justify-content:center}.nc-copylink:hover{background:#eff6ff}.nc-red{background:#dc2626;color:#fff}.nc-red:hover{background:#b91c1c}.nc-subbox{background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:8px}.nc-choose{margin-top:4px;color:#92400e;background:#fffbeb;border-radius:6px;padding:3px 6px;font-size:.8rem}.nc-msg-marks{margin-top:6px;font-size:.85rem;color:#1e3a8a;background:#eff6ff;border-radius:6px;padding:4px 8px}.nc-pdel{color:#b91c1c}.nc-msgsec{border-top:1px solid #e2e8f0;margin-top:6px;padding-top:10px}',
-      '#generalConfirmModal,#generalAlertModal{z-index:2000}',
+      '#generalConfirmModal,#generalAlertModal{z-index:100004}',
       '.nc-modal-lg{width:980px!important;max-width:96%!important;max-height:90vh!important;padding:22px!important}',
       '.nc-modal-sm{width:440px!important;max-width:94%!important;padding:22px!important}',
       '.nc-head-right{display:flex;align-items:center;gap:14px}',

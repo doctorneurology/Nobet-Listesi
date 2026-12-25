@@ -185,7 +185,7 @@
     if (document.getElementById('ncDialogStyle')) return;
     var st = document.createElement('style'); st.id = 'ncDialogStyle';
     st.textContent = [
-      '.ncd-back{position:fixed;inset:0;z-index:3000;background:rgba(15,23,42,.55);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:16px;animation:ncdFade .15s ease-out}',
+      '.ncd-back{position:fixed;inset:0;z-index:100005;background:rgba(15,23,42,.55);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:16px;animation:ncdFade .15s ease-out}',
       '.ncd-box{background:#fff;color:#0f172a;border-radius:16px;box-shadow:0 20px 50px rgba(0,0,0,.3);width:100%;max-width:420px;padding:22px 22px 18px;font-family:inherit;animation:ncdPop .18s ease-out}',
       '.ncd-head{display:flex;align-items:center;gap:12px;margin-bottom:10px}',
       '.ncd-ico{flex:0 0 40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:1.05rem;background:#e0f2fe;color:#0369a1}',
