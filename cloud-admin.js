@@ -1728,10 +1728,10 @@
   //           order: [sütun anahtarı] (sizin belirlediğiniz sütun sırası; listede olmayan yeni yerler sona eklenir),
   //           extra: [{id, name}] (yalnız sayaçta olan, elle sayılan sütunlar; anahtarı 'x:<id>', programın görev yerlerine eklenmez) }
   // 'Joker' sütunu: o ayın 1. Jokeri otomatik +1 ay sayılır (Servis'te ayrıca sayılmaz); diğer Jokerler elle girilir.
-  // 'Konsültan' sütunu: Konsültan sorumlusu (ve Konsültan görev yerine yazılanlar) burada sayılır, Servis'te ayrıca sayılmaz.
+  // 'Servis Kıdemlisi' ve 'Konsültan' sütunları: sorumlusu (ve o görev yerine yazılanlar) burada sayılır, Servis'te ayrıca sayılmaz.
   // Kayıtlar hep görev yerinin asıl adıyla tutulur; kısa ad yalnızca görünüştür, aylık eşleştirme asıl adla yapılır.
   // Elle yazılan sayı her zaman son karardır: kayıt, o anki otomatik ay sayısı düşülerek düzeltme olarak tutulur.
-  var PC_KEY = 'place_counter', PC_JOKER = 'Joker', PC_KONS = 'Konsültan';
+  var PC_KEY = 'place_counter', PC_JOKER = 'Joker', PC_KONS = 'Konsültan', PC_SK = 'Servis Kıdemlisi', PC_SEP = [PC_SK, PC_KONS];
   function pcEmpty() { return { base: {}, adj: {}, months: {}, off: [], hidden: [], groups: [], names: {}, start: {}, order: [], extra: [] }; }
   function pcNorm(v) {
     var o = pcEmpty(); v = v && typeof v === 'object' ? v : {};
@@ -1776,20 +1776,24 @@
     var out = {}, n = 0;
     var j1el = document.getElementById('joker1Select'), j1 = String((j1el && j1el.value) || '').trim();
     var put = function (name, u) { var id = byName[String(name || '').trim()]; if (!id) return; (out[id] = out[id] || []); if (out[id].indexOf(u) < 0) { out[id].push(u); n++; } };
-    // Konsültan (sorumlusu ve Konsültan görev yerine yazılanlar) kendi sütununda sayılır, Servis'te ayrıca sayılmaz
-    var kp = null; try { kp = getWorkplacePeople(PC_KONS); } catch (e) {}
-    var kons = ((kp && kp.combined) || []).map(function (x) { return String(x || '').trim(); }).filter(Boolean);
+    // Konsültan ve Servis Kıdemlisi (sorumlusu ve o görev yerine yazılanlar) kendi sütununda sayılır, Servis'te ayrıca sayılmaz
+    var sep = {}, kons = [];
+    PC_SEP.forEach(function (u) {
+      var kp = null; try { kp = getWorkplacePeople(u); } catch (e) {}
+      sep[u] = ((kp && kp.combined) || []).map(function (x) { return String(x || '').trim(); }).filter(Boolean);
+      kons = kons.concat(sep[u]);
+    });
     pcProgramPlaces().forEach(function (u) {
       var p = null; try { p = getWorkplacePeople(u); } catch (e) {}
       ((p && p.combined) || []).forEach(function (name) {
         var nm = String(name || '').trim();
         if (u === 'Servis' && j1 && nm === j1) return; // 1. Joker, Joker sütununda sayılır
-        if (u === 'Servis' && kons.indexOf(nm) >= 0) return; // Konsültan, Konsültan sütununda sayılır
+        if (u === 'Servis' && kons.indexOf(nm) >= 0) return; // Konsültan / Servis Kıdemlisi kendi sütununda sayılır
         put(name, u);
       });
     });
     if (j1) put(j1, PC_JOKER);
-    kons.forEach(function (nm) { put(nm, PC_KONS); });
+    PC_SEP.forEach(function (u) { sep[u].forEach(function (nm) { put(nm, u); }); });
     Object.keys(out).forEach(function (k) { out[k].sort(); });
     return n ? out : null;
   }
@@ -1839,8 +1843,8 @@
   function pcAllPlaces(v) {
     var seen = {}, out = [];
     function add(p) { if (p && !seen[p]) { seen[p] = 1; out.push(p); } }
-    pcProgramPlaces().forEach(function (p) { add(p); if (p === 'Servis') { add(PC_JOKER); add(PC_KONS); } }); // Joker ve Konsültan Servis'in yanında
-    add(PC_JOKER); add(PC_KONS);
+    pcProgramPlaces().forEach(function (p) { add(p); if (p === 'Servis') { add(PC_JOKER); add(PC_SK); add(PC_KONS); } }); // Joker, Servis Kıdemlisi ve Konsültan Servis'in yanında
+    add(PC_JOKER); add(PC_SK); add(PC_KONS);
     v.extra.forEach(function (x) { if (x && x.id) add('x:' + x.id); });
     Object.keys(v.months).sort().forEach(function (mk) { var m = v.months[mk] || {}; Object.keys(m).forEach(function (id) { (m[id] || []).forEach(add); }); });
     Object.keys(v.base).forEach(function (id) { Object.keys(v.base[id] || {}).forEach(add); });
@@ -2164,7 +2168,7 @@
       '<button class="btn btn-ghost nc-ghost" onclick="NobetCloud.pcExport(\'word\')"><i class="fas fa-file-word" style="color:#2563eb"></i> Word</button>' +
       '<button class="btn btn-ghost nc-ghost" onclick="NobetCloud.pcExport(\'png\')"><i class="fas fa-image" style="color:#0d9488"></i> PNG</button></span></div>' +
       '<p class="nc-hint"><i class="fas fa-info-circle"></i> Kutulara her asistanın o görev yerinde kaç ay çalıştığını yazın (ör. 3 veya 1,5). ' +
-      'Her ay 3. Çalışma Yerleri sayfasındaki <b>Görev Yerleri</b> listesi kendiliğinden eklenir (o aydaki görev yeri için +1 ay); o ayın <b>1. Jokeri</b> Joker sütununda, <b>Konsültan</b> Konsültan sütununda sayılır (Servis\'te ayrıca sayılmazlar); diğer Jokerleri elle girersiniz. ' +
+      'Her ay 3. Çalışma Yerleri sayfasındaki <b>Görev Yerleri</b> listesi kendiliğinden eklenir (o aydaki görev yeri için +1 ay); o ayın <b>1. Jokeri</b> Joker sütununda, <b>Servis Kıdemlisi</b> ve <b>Konsültan</b> kendi sütunlarında sayılır (Servis\'te ayrıca sayılmazlar); diğer Jokerleri elle girersiniz. ' +
       'Yazdığınız sayı her zaman son karardır. Sütunların yerini başlığı sürükleyerek (telefonda <i class="fas fa-grip-vertical"></i> tutamacından) ya da <i class="fas fa-chevron-left"></i> <i class="fas fa-chevron-right"></i> ile değiştirebilirsiniz. ' +
       'Asistan adının altındaki kırmızı yazıya dokunup asistanlığa başlama tarihini girin; kaç aylık olduğu o güne göre hesaplanır. ' +
       'Çıktılar (Yazdır, PDF, Word, PNG) herkesi tek sayfada gösterir ve doğrudan paylaşılabilir.</p>';
@@ -2199,7 +2203,7 @@
         var on = !pcIn(v.hidden, c.key);
         return '<div class="nc-pc-colrow nc-pc-dr' + (on ? '' : ' off') + '" data-c="' + esc(c.key) + '">' + '<span class="nc-pc-grip" title="Sürükleyerek taşıyın"><i class="fas fa-grip-vertical"></i></span>' + '<label><input type="checkbox" ' + (on ? 'checked' : '') + ' data-c="' + esc(c.key) + '" onchange="NobetCloud.pcHide(this.getAttribute(\'data-c\'),!this.checked)"> <b>' + esc(c.name) + '</b>' +
           (c.group ? ' <i class="fas fa-link" style="opacity:.6"></i> <small>' + esc(c.members.join(' + ')) + '</small>' : (c.name !== c.orig ? ' <small>(' + esc(c.orig) + ')</small>' : '')) +
-          (c.extra ? ' <small class="nc-pc-tag">yalnız sayaç · elle</small>' : c.joker ? ' <small class="nc-pc-tag">1. Joker otomatik</small>' : c.key === PC_KONS ? ' <small class="nc-pc-tag">Servis\'ten ayrı</small>' : '') + '</label>' +
+          (c.extra ? ' <small class="nc-pc-tag">yalnız sayaç · elle</small>' : c.joker ? ' <small class="nc-pc-tag">1. Joker otomatik</small>' : PC_SEP.indexOf(c.key) >= 0 ? ' <small class="nc-pc-tag">Servis\'ten ayrı</small>' : '') + '</label>' +
           '<button type="button" class="nc-pc-pen" title="Yukarı (tabloda sola)" data-c="' + esc(c.key) + '"' + (i ? '' : ' disabled') + ' onclick="NobetCloud.pcMoveCol(this.getAttribute(\'data-c\'),-1,false)"><i class="fas fa-arrow-up"></i></button>' +
           '<button type="button" class="nc-pc-pen" title="Aşağı (tabloda sağa)" data-c="' + esc(c.key) + '"' + (i < cols.length - 1 ? '' : ' disabled') + ' onclick="NobetCloud.pcMoveCol(this.getAttribute(\'data-c\'),1,false)"><i class="fas fa-arrow-down"></i></button>' +
           '<button type="button" class="nc-pc-pen" title="Adını değiştir" data-c="' + esc(c.key) + '" onclick="NobetCloud.pcRenameCol(this.getAttribute(\'data-c\'))"><i class="fas fa-pen"></i></button>' +
