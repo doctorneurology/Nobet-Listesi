@@ -1723,10 +1723,12 @@
   // ------------------------------------------------------------------ Görev Yeri Sayacı (app_settings 'place_counter', yalnızca yönetici)
   // Her asistanın hangi görev yerinde kaç ay çalıştığı. Toplam = elle girilen düzeltme + programdan otomatik alınan aylar.
   // value = { base: {asistanId: {yer: sayı}}, adj: {asistanId: {'g:<id>': sayı}}, months: {'YYYY-MM': {asistanId: [yer]}},
-  //           off: ['YYYY-MM'] (sayıma katılmayan aylar), hidden: [yer | 'g:<id>'], groups: [{id, name, members: [yer]}] }
+  //           off: ['YYYY-MM'] (sayıma katılmayan aylar), hidden: [yer | 'g:<id>'], groups: [{id, name, members: [yer]}],
+  //           names: {yer: 'sayaçta görünen kısa ad'}, start: {asistanId: 'YYYY-MM-DD' (asistanlığa başlama)} }
+  // Kayıtlar hep görev yerinin asıl adıyla tutulur; kısa ad yalnızca görünüştür, aylık eşleştirme asıl adla yapılır.
   // Elle yazılan sayı her zaman son karardır: kayıt, o anki otomatik ay sayısı düşülerek düzeltme olarak tutulur.
   var PC_KEY = 'place_counter';
-  function pcEmpty() { return { base: {}, adj: {}, months: {}, off: [], hidden: [], groups: [] }; }
+  function pcEmpty() { return { base: {}, adj: {}, months: {}, off: [], hidden: [], groups: [], names: {}, start: {} }; }
   function pcNorm(v) {
     var o = pcEmpty(); v = v && typeof v === 'object' ? v : {};
     Object.keys(o).forEach(function (k) { if (v[k] != null && typeof v[k] === typeof o[k] && Array.isArray(v[k]) === Array.isArray(o[k])) o[k] = v[k]; });
@@ -1809,6 +1811,7 @@
         }); });
         v.groups.forEach(function (g) { var l = g.members || [], i = l.indexOf(a); if (i < 0) return; if (l.indexOf(b) < 0) l[i] = b; else l.splice(i, 1); ch = true; });
         var hi = v.hidden.indexOf(a); if (hi >= 0) { v.hidden.splice(hi, 1); if (v.hidden.indexOf(b) < 0) v.hidden.push(b); ch = true; }
+        if (Object.prototype.hasOwnProperty.call(v.names, a)) { if (!v.names[b]) v.names[b] = v.names[a]; delete v.names[a]; ch = true; }
       });
       if (!ch) return false;
     }, true).then(pcRefresh);
@@ -1830,7 +1833,7 @@
     pcAllPlaces(v).forEach(function (p) {
       var g = inGroup[p];
       if (g) { if (done[g.id]) return; done[g.id] = 1; cols.push({ key: 'g:' + g.id, name: g.name, members: g.members.slice(), group: g }); }
-      else cols.push({ key: p, name: p, members: [p] });
+      else cols.push({ key: p, name: String(v.names[p] || '').trim() || p, orig: p, members: [p] });
     });
     return withHidden ? cols : cols.filter(function (c) { return !pcIn(v.hidden, c.key); });
   }
@@ -1851,10 +1854,185 @@
     return Math.round(t * 10) / 10;
   }
   function pcFmt(n) { return n ? String(n).replace('.', ',') : ''; }
+  function pcRowTotal(v, id, cols) { return Math.round(cols.reduce(function (s, c) { return s + pcTotal(v, id, c); }, 0) * 10) / 10; }
+  // Başlangıç tarihinden bugüne: tam ay sayısı (gün gün), bir aydan azsa gün
+  function pcTenure(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ''); if (!m) return null;
+    var y = +m[1], mo = +m[2], d = +m[3], now = new Date();
+    var today = new Date(now.getFullYear(), now.getMonth(), now.getDate()), st = new Date(y, mo - 1, d);
+    var days = Math.round((today - st) / 86400000);
+    var months = (today.getFullYear() - y) * 12 + (today.getMonth() + 1 - mo) - (today.getDate() < d ? 1 : 0);
+    var text = days < 0 ? 'henüz başlamadı' : months < 1 ? days + ' günlük' : months + ' aylık';
+    return { text: text, title: 'Başlangıç: ' + C.fmtDate(iso) };
+  }
+  function pcExportData() {
+    var v = S.pc.value, cols = pcColumns(v), list = pcAssistants();
+    return {
+      title: 'Görev Yerleri ve Süresi', date: C.fmtDate(new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString()),
+      cols: cols.map(function (c) { return c.name; }),
+      rows: list.map(function (a) {
+        var t = pcTenure(v.start[a.id]);
+        return { name: a.full_name, tenure: t ? t.text : '', vals: cols.map(function (c) { return pcFmt(pcTotal(v, a.id, c)); }), total: pcFmt(pcRowTotal(v, a.id, cols)) || '0' };
+      })
+    };
+  }
+  // Tek sayfalık resim: herkes ve bütün sayılan görev yerleri
+  function pcCanvas(D) {
+    var F = 'Arial, Helvetica, sans-serif', PAD = 24, CW = 74, TW = 78, RH = 40, HEAD = 74;
+    var m = document.createElement('canvas').getContext('2d');
+    m.font = 'bold 15px ' + F;
+    var NW = Math.max(170, Math.min(320, D.rows.reduce(function (w, r) { return Math.max(w, m.measureText(r.name).width); }, 0) + 22));
+    m.font = 'bold 13px ' + F;
+    var wrap = function (t, w) {
+      var words = [], lines = [], cur = '';
+      String(t).split(/\s+/).forEach(function (wd) { // sığmayan uzun kelime tire ile bölünür
+        while (wd.length > 3 && m.measureText(wd).width > w) {
+          var k = wd.length - 1; while (k > 2 && m.measureText(wd.slice(0, k) + '-').width > w) k--;
+          words.push(wd.slice(0, k) + '-'); wd = wd.slice(k);
+        }
+        words.push(wd);
+      });
+      words.forEach(function (wd) {
+        var tr = cur ? cur + ' ' + wd : wd;
+        if (m.measureText(tr).width <= w || !cur) cur = tr; else { lines.push(cur); cur = wd; }
+      });
+      if (cur) lines.push(cur);
+      return lines.map(function (ln) { if (m.measureText(ln).width <= w) return ln; while (ln.length > 1 && m.measureText(ln + '…').width > w) ln = ln.slice(0, -1); return ln + '…'; });
+    };
+    var heads = D.cols.map(function (c) { return wrap(c, CW - 8); });
+    var TH = Math.max(2, heads.reduce(function (n, l) { return Math.max(n, l.length); }, 1)) * 16 + 14;
+    var W = PAD * 2 + NW + D.cols.length * CW + TW, H = HEAD + TH + D.rows.length * RH + PAD;
+    var sc = Math.max(1, Math.min(2.5, Math.sqrt(15000000 / (W * H))));
+    var c = document.createElement('canvas'); c.width = Math.round(W * sc); c.height = Math.round(H * sc);
+    var x = c.getContext('2d'); x.scale(sc, sc);
+    x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.textBaseline = 'middle';
+    x.fillStyle = '#0f172a'; x.font = 'bold 24px ' + F; x.fillText(D.title, PAD, 32);
+    x.fillStyle = '#64748b'; x.font = '14px ' + F; x.fillText(D.date + ' itibarıyla · ay sayıları', PAD, 58);
+    var y0 = HEAD, gx = PAD + NW, tx = gx + D.cols.length * CW;
+    x.fillStyle = '#e2e8f0'; x.fillRect(PAD, y0, W - 2 * PAD, TH);
+    x.fillStyle = '#fef3c7'; x.fillRect(tx, y0, TW, TH + D.rows.length * RH);
+    x.fillStyle = '#0f172a'; x.font = 'bold 14px ' + F; x.fillText('Asistan', PAD + 10, y0 + TH / 2);
+    x.font = 'bold 13px ' + F; x.textAlign = 'center';
+    heads.forEach(function (ls, i) { var cy = y0 + TH / 2 - (ls.length - 1) * 8; ls.forEach(function (ln, k) { x.fillText(ln, gx + i * CW + CW / 2, cy + k * 16); }); });
+    x.font = 'bold 14px ' + F; x.fillText('Toplam', tx + TW / 2, y0 + TH / 2);
+    var y = y0 + TH;
+    D.rows.forEach(function (r, i) {
+      if (i % 2) { x.fillStyle = '#f8fafc'; x.fillRect(PAD, y, NW + D.cols.length * CW, RH); }
+      x.textAlign = 'left';
+      x.fillStyle = '#0f172a'; x.font = 'bold 15px ' + F; x.fillText(r.name, PAD + 10, y + (r.tenure ? 14 : RH / 2));
+      if (r.tenure) { x.fillStyle = '#dc2626'; x.font = 'italic 12px ' + F; x.fillText(r.tenure, PAD + 10, y + 30); }
+      x.textAlign = 'center'; x.fillStyle = '#0f172a'; x.font = '15px ' + F;
+      r.vals.forEach(function (val, k) { if (val) x.fillText(val, gx + k * CW + CW / 2, y + RH / 2); });
+      x.font = 'bold 16px ' + F; x.fillText(r.total, tx + TW / 2, y + RH / 2);
+      y += RH;
+    });
+    x.strokeStyle = '#94a3b8'; x.lineWidth = 1;
+    var bottom = y0 + TH + D.rows.length * RH;
+    x.strokeRect(PAD + 0.5, y0 + 0.5, W - 2 * PAD - 1, bottom - y0 - 1);
+    x.beginPath();
+    for (var k = 0; k <= D.cols.length; k++) { var lx = gx + k * CW + 0.5; x.moveTo(lx, y0); x.lineTo(lx, bottom); }
+    for (var j = 0; j <= D.rows.length; j++) { var ly = y0 + TH + j * RH + 0.5; x.moveTo(PAD, ly); x.lineTo(W - PAD, ly); }
+    x.stroke();
+    return c;
+  }
+  // Paylaşma: telefonda doğrudan paylaşım menüsü; bilgisayarda "Paylaş / İndir" seçimi (paylaşma desteklenmiyorsa indirilir)
+  function pcDeliver(blob, name, type) {
+    var file = null; try { file = new File([blob], name, { type: type }); } catch (e) {}
+    var canShare = !!(file && navigator.canShare && navigator.share && navigator.canShare({ files: [file] }));
+    if (!canShare) { downloadFile(file || new File([blob], name)); return; }
+    var share = function () { return navigator.share({ files: [file] }); };
+    var ask = function (msg) {
+      C.dialog({ title: 'Dosya hazır', message: msg || name, okText: 'Paylaş', cancelText: 'İndir' }).then(function (ok) {
+        if (!ok) { downloadFile(file); return; }
+        share().catch(function (e) { if (!e || e.name !== 'AbortError') { toast('Paylaşılamadı; dosya indiriliyor', 'warn'); downloadFile(file); } });
+      });
+    };
+    if (!isTouchDevice()) { ask(); return; }
+    share().catch(function (e) { if (e && e.name === 'AbortError') return; ask(); }); // dokunma süresi dolduysa bir kez daha sorulur
+  }
+  // Tek sayfalık PDF: tablo resmi A4'e (yatay ya da dikey) sığdırılır
+  function pcPdfDoc(D) {
+    var cv = pcCanvas(D), land = cv.width >= cv.height * 0.8;
+    var pw = (land ? 841.89 : 595.28) - 40, ph = (land ? 595.28 : 841.89) - 40;
+    return window.pdfMake.createPdf({ pageSize: 'A4', pageOrientation: land ? 'landscape' : 'portrait', pageMargins: [20, 20, 20, 20],
+      info: { title: D.title }, content: [{ image: cv.toDataURL('image/png'), fit: [pw, ph], alignment: 'center' }] });
+  }
+  function pcFileBase() { return 'gorev-yerleri-ve-suresi-' + new Date().toISOString().slice(0, 10); }
+  function pcExport(kind) {
+    if (!S.pc || S.pc.error) return;
+    var D = pcExportData();
+    if (!D.rows.length) { alertBox('Çıktı', 'Aktif asistan yok.'); return; }
+    if (kind === 'png') {
+      pcCanvas(D).toBlob(function (b) { if (b) pcDeliver(b, pcFileBase() + '.png', 'image/png'); else toast('Resim hazırlanamadı', 'warn'); }, 'image/png');
+      return;
+    }
+    if (kind === 'pdf') {
+      if (!window.pdfMake) { alertBox('PDF', 'PDF kütüphanesi yüklenemedi; internet bağlantınızı kontrol edin.'); return; }
+      pcPdfDoc(D).getBlob(function (b) { pcDeliver(b, pcFileBase() + '.pdf', 'application/pdf'); });
+      return;
+    }
+    var n = D.cols.length, fs = n > 22 || D.rows.length > 34 ? 6.5 : n > 14 || D.rows.length > 26 ? 7.5 : 9;
+    var table = function (word) {
+      return '<table' + (word ? ' border="1" cellspacing="0" cellpadding="2"' : '') + '><thead><tr><th class="nm">Asistan</th>' +
+        D.cols.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') + '<th class="tt">Toplam</th></tr></thead><tbody>' +
+        D.rows.map(function (r) {
+          return '<tr><td class="nm"><b>' + esc(r.name) + '</b>' + (r.tenure ? '<br><i class="tn">' + esc(r.tenure) + '</i>' : '') + '</td>' +
+            r.vals.map(function (val) { return '<td>' + esc(val) + '</td>'; }).join('') + '<td class="tt"><b>' + esc(r.total) + '</b></td></tr>';
+        }).join('') + '</tbody></table>';
+    };
+    var cssBase = 'body{font-family:Arial,Helvetica,sans-serif;color:#0f172a;margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+      'h1{font-size:' + (fs + 4) + 'pt;margin:0 0 1mm}.dt{font-size:' + fs + 'pt;color:#64748b;margin:0 0 2mm}' +
+      'table{border-collapse:collapse;font-size:' + fs + 'pt}th,td{border:0.3mm solid #94a3b8;padding:0.5mm 1.2mm;text-align:center;vertical-align:middle}' +
+      'th{background:#e2e8f0}td.nm,th.nm{text-align:left;white-space:nowrap}.tn{color:#dc2626;font-weight:normal;font-size:' + (fs - 1) + 'pt}.tt{background:#fef3c7}tr{page-break-inside:avoid}';
+    var body = '<h1>' + esc(D.title) + '</h1><div class="dt">' + esc(D.date) + ' itibarıyla · ay sayıları</div>';
+    if (kind === 'word') {
+      var doc = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">' +
+        '<head><meta charset="utf-8"><title>' + esc(D.title) + '</title><style>@page WordSection1{size:29.7cm 21cm;mso-page-orientation:landscape;margin:1cm}div.WordSection1{page:WordSection1}' +
+        cssBase + 'th,td{border:0.5pt solid #94a3b8;mso-line-height-rule:exactly}</style></head><body><div class="WordSection1">' + body + table(true) + '</div></body></html>';
+      pcDeliver(new Blob(['\ufeff', doc], { type: 'application/msword' }), pcFileBase() + '.doc', 'application/msword');
+      return;
+    }
+    if (kind === 'print') {
+      if (isTouchDevice()) { printDoc(D.title, cssBase, body + table(false), { pdf: true, fname: pcFileBase(), image: function () {
+        return new Promise(function (res, rej) { pcCanvas(D).toBlob(function (b) { b ? res(new File([b], pcFileBase() + '.png', { type: 'image/png' })) : rej(new Error('Resim oluşturulamadı')); }, 'image/png'); });
+      } }); return; }
+      var w = window.open('', '_blank'); if (!w) { alertBox('Yazdır', 'Yazdırma penceresi açılamadı; tarayıcının açılır pencere engelini kaldırın.'); return; }
+      // Tek sayfa: tablo, sayfaya (yatay ya da dikey, hangisi daha büyük gösterirse) sığacak kadar küçültülür
+      w.document.write('<html><head><meta charset="utf-8"><title>' + esc(D.title) + '</title><style id="pg"></style><style>' + cssBase + '</style></head><body><div id="wrap" style="display:inline-block">' + body + table(false) + '</div>' +
+        '<script>(function(){var el=document.getElementById("wrap"),r=el.getBoundingClientRect(),mm=96/25.4;' +
+        'var L=Math.min(1,281*mm/r.width,194*mm/r.height),P=Math.min(1,194*mm/r.width,281*mm/r.height),land=L>=P;' +
+        'document.getElementById("pg").textContent="@page{size:A4 "+(land?"landscape":"portrait")+";margin:8mm}";el.style.zoom=Math.max(land?L:P,0.2)*0.98;' +
+        'setTimeout(function(){window.focus();window.print();},250);})();<\/script></body></html>');
+      w.document.close();
+    }
+  }
+  function pcSetStart(id, val) {
+    val = String(val || '');
+    if (val && !/^\d{4}-\d{2}-\d{2}$/.test(val)) return;
+    pcSave(function (v) { if ((v.start[id] || '') === val) return false; if (val) v.start[id] = val; else delete v.start[id]; })
+      .then(function (ok) { renderPlaceCounter(); if (ok) toast(val ? 'Başlangıç tarihi kaydedildi' : 'Başlangıç tarihi silindi', 'ok'); });
+  }
+  function pcRenameCol(key) {
+    var v = S.pc && S.pc.value; if (!v) return;
+    var col = pcColumns(v, true).filter(function (c) { return c.key === key; })[0]; if (!col) return;
+    C.dialog({ title: 'Sütun adını değiştir', message: col.group ? 'Ortak sütunun adını yazın.' :
+      'Sayaçta görünecek kısa adı yazın. Görev yerinin asıl adı (' + col.orig + ') değişmez; aylık eşleştirme asıl adla yapılır. Boş bırakırsanız asıl ad görünür.',
+      input: true, value: col.name, maxLength: 40, okText: 'Kaydet' }).then(function (nn) {
+      if (nn === false || nn == null) return;
+      nn = String(nn).trim();
+      if (col.group && !nn) { alertBox('Ad gerekli', 'Ortak sütunun adı boş olamaz.'); return; }
+      pcSave(function (x) {
+        if (col.group) { var g = x.groups.filter(function (q) { return 'g:' + q.id === key; })[0]; if (!g || g.name === nn) return false; g.name = nn; return; }
+        var cur = x.names[col.orig] || '';
+        if (!nn || nn === col.orig) { if (!cur) return false; delete x.names[col.orig]; return; }
+        if (cur === nn) return false; x.names[col.orig] = nn;
+      }).then(function (ok) { renderPlaceCounter(); if (ok) toast('Sütun adı kaydedildi', 'ok'); });
+    });
+  }
 
   function openPlaceCounter() {
     ensureModal('ncPlaceCounterModal', '<div class="modal-content nc-pc-modal">' +
-      '<div class="modal-header"><h2><i class="fas fa-table" style="color:#0ea5e9"></i> Görev Yeri Sayacı</h2><span class="close-modal" onclick="NobetCloud.close(\'ncPlaceCounterModal\')">&times;</span></div>' +
+      '<div class="modal-header"><h2><i class="fas fa-table" style="color:#0ea5e9"></i> Görev Yerleri ve Süresi</h2><span class="close-modal" onclick="NobetCloud.close(\'ncPlaceCounterModal\')">&times;</span></div>' +
       '<div id="ncPcBody"><div class="nc-empty"><i class="fas fa-spinner fa-spin"></i> Yükleniyor…</div></div></div>');
     $('ncPlaceCounterModal').style.zIndex = 4000; // Admin Paneli'nin üstünde açılır
     S.pcView = 'table';
@@ -1878,10 +2056,16 @@
     var cols = pcColumns(v), list = pcAssistants();
     var months = Object.keys(v.months).sort();
     var mOn = months.filter(function (m) { return !pcIn(v.off, m); });
-    var h = '<div class="nc-toolbar"><button class="btn btn-dark" onclick="NobetCloud.pcView(\'cols\')"><i class="fas fa-columns"></i> Sütunları Düzenle (gizle / ortak say)</button></div>' +
+    var h = '<div class="nc-toolbar"><button class="btn btn-dark" onclick="NobetCloud.pcView(\'cols\')"><i class="fas fa-columns"></i> Sütunları Düzenle (sayılan yerler / ad / ortak say)</button>' +
+      '<span class="nc-pc-exp"><button class="btn btn-ghost nc-ghost" onclick="NobetCloud.pcExport(\'print\')"><i class="fas fa-print"></i> Yazdır</button>' +
+      '<button class="btn btn-ghost nc-ghost" onclick="NobetCloud.pcExport(\'pdf\')"><i class="fas fa-file-pdf" style="color:#dc2626"></i> PDF</button>' +
+      '<button class="btn btn-ghost nc-ghost" onclick="NobetCloud.pcExport(\'word\')"><i class="fas fa-file-word" style="color:#2563eb"></i> Word</button>' +
+      '<button class="btn btn-ghost nc-ghost" onclick="NobetCloud.pcExport(\'png\')"><i class="fas fa-image" style="color:#0d9488"></i> PNG</button></span></div>' +
       '<p class="nc-hint"><i class="fas fa-info-circle"></i> Kutulara her asistanın o görev yerinde kaç ay çalıştığını yazın (ör. 3 veya 1,5). ' +
       'Her ay 3. Çalışma Yerleri sayfasındaki <b>Görev Yerleri</b> listesi kendiliğinden eklenir (o aydaki görev yeri için +1 ay). ' +
-      'Yazdığınız sayı her zaman son karardır. Bir ayı saymak istemezseniz aşağıdan çıkarabilirsiniz.</p>';
+      'Yazdığınız sayı her zaman son karardır. Bir ayı saymak istemezseniz aşağıdan çıkarabilirsiniz. ' +
+      'Asistan adının altındaki kırmızı yazıya dokunup asistanlığa başlama tarihini girin; kaç aylık olduğu o güne göre hesaplanır. ' +
+      'Çıktılar (Yazdır, PDF, Word, PNG) herkesi tek sayfada gösterir ve doğrudan paylaşılabilir.</p>';
     h += '<div class="nc-pc-months"><b>Otomatik eklenen aylar:</b> ' + (months.length ? months.map(function (m) {
       var on = !pcIn(v.off, m);
       return '<label class="nc-pc-month' + (on ? '' : ' off') + '" title="' + (on ? 'Sayıma dahil; çıkarmak için işareti kaldırın' : 'Sayıma dahil değil') + '"><input type="checkbox" ' + (on ? 'checked' : '') + ' onchange="NobetCloud.pcMonth(\'' + m + '\',this.checked)"> ' + esc(monthTitleOf(m)) + '</label>';
@@ -1891,23 +2075,30 @@
     if (!cols.length) { box.innerHTML = h + '<div class="nc-empty">Görünen görev yeri yok. "Sütunları Düzenle"den açabilirsiniz.</div>'; return; }
     h += '<div class="nc-pc-wrap"><table class="nc-pc-table"><thead><tr><th class="nc-pc-name">Asistan</th>' + cols.map(function (c) {
       return '<th title="' + esc(c.group ? 'Ortak sütun: ' + c.members.join(' + ') : c.name) + '">' + esc(c.name) + (c.group ? ' <i class="fas fa-link" style="opacity:.6;font-size:.7em"></i>' : '') + '</th>';
-    }).join('') + '</tr></thead><tbody>' + list.map(function (a) {
-      return '<tr><th class="nc-pc-name">' + esc(a.full_name) + '</th>' + cols.map(function (c) {
+    }).join('') + '<th class="nc-pc-tot">Toplam</th></tr></thead><tbody>' + list.map(function (a) {
+      var tn = pcTenure(v.start[a.id]), sv = v.start[a.id] || '';
+      return '<tr><th class="nc-pc-name"><span class="nc-pc-nm">' + esc(a.full_name) + '</span>' +
+        '<label class="nc-pc-ten' + (tn ? '' : ' empty') + '" title="' + esc(tn ? tn.title + ' · değiştirmek için dokunun' : 'Asistanlığa başlama tarihini girin') + '">' +
+        esc(tn ? tn.text : 'başlangıç tarihi girin') +
+        '<input type="date" value="' + esc(sv) + '" data-a="' + esc(a.id) + '" aria-label="' + esc(a.full_name + ' başlangıç tarihi') + '" onclick="try{this.showPicker()}catch(e){}" onchange="NobetCloud.pcStart(this.getAttribute(\'data-a\'),this.value)"></label></th>' + cols.map(function (c) {
         var t = pcTotal(v, a.id, c), au = pcAuto(v, a.id, c.members);
         return '<td><input class="nc-pc-in" inputmode="decimal" maxlength="5" value="' + pcFmt(t) + '" placeholder="0" data-a="' + esc(a.id) + '" data-c="' + esc(c.key) + '"' +
           ' title="' + esc(a.full_name + ' · ' + c.name + (au ? ' · otomatik eklenen: ' + au + ' ay' : '')) + '"' +
           ' onfocus="this.select()" onkeydown="if(event.key===\'Enter\')this.blur()" onchange="NobetCloud.pcSet(this)" onblur="NobetCloud.pcBlur()"></td>';
-      }).join('') + '</tr>';
+      }).join('') + '<td class="nc-pc-tot" data-tot="' + esc(a.id) + '">' + (pcFmt(pcRowTotal(v, a.id, cols)) || '0') + '</td></tr>';
     }).join('') + '</tbody></table></div>';
     box.innerHTML = h;
   }
   function pcColsHtml(v) {
     var cols = pcColumns(v, true), free = cols.filter(function (c) { return !c.group; });
     var h = '<button type="button" class="btn btn-ghost nc-ghost nc-notify-back" onclick="NobetCloud.pcView(\'table\')"><i class="fas fa-arrow-left"></i> Tabloya dön</button>' +
-      '<h3 class="nc-h3">Görünen sütunlar</h3><p class="nc-hint"><i class="fas fa-eye-slash"></i> İşareti kaldırdığınız görev yeri tabloda gizlenir; sayıları silinmez, yeniden işaretleyince geri gelir.</p>' +
-      '<div class="nc-pc-chips">' + cols.map(function (c) {
+      '<h3 class="nc-h3">Sayılan görev yerleri</h3><p class="nc-hint"><i class="fas fa-eye-slash"></i> Her görev yerini saymak zorunda değilsiniz: işaretini kaldırdığınız yer tabloda, toplamda ve çıktılarda yer almaz; sayıları silinmez, yeniden işaretleyince geri gelir. ' +
+      '<i class="fas fa-pen"></i> ile sayaçta görünen adı kısaltabilirsiniz (ör. "Özel Dal Pol Doç Dr Fettah Eren" → "Fettah Eren"); aylık eşleştirme görev yerinin asıl adıyla yapılır.</p>' +
+      '<div class="nc-pc-cols">' + cols.map(function (c) {
         var on = !pcIn(v.hidden, c.key);
-        return '<label class="nc-pc-chip' + (on ? '' : ' off') + '"><input type="checkbox" ' + (on ? 'checked' : '') + ' data-c="' + esc(c.key) + '" onchange="NobetCloud.pcHide(this.getAttribute(\'data-c\'),!this.checked)"> ' + esc(c.name) + (c.group ? ' <i class="fas fa-link" style="opacity:.6"></i>' : '') + '</label>';
+        return '<div class="nc-pc-colrow' + (on ? '' : ' off') + '"><label><input type="checkbox" ' + (on ? 'checked' : '') + ' data-c="' + esc(c.key) + '" onchange="NobetCloud.pcHide(this.getAttribute(\'data-c\'),!this.checked)"> <b>' + esc(c.name) + '</b>' +
+          (c.group ? ' <i class="fas fa-link" style="opacity:.6"></i> <small>' + esc(c.members.join(' + ')) + '</small>' : (c.name !== c.orig ? ' <small>(' + esc(c.orig) + ')</small>' : '')) + '</label>' +
+          '<button type="button" class="nc-pc-pen" title="Adını değiştir" data-c="' + esc(c.key) + '" onclick="NobetCloud.pcRenameCol(this.getAttribute(\'data-c\'))"><i class="fas fa-pen"></i></button></div>';
       }).join('') + '</div>';
     h += '<h3 class="nc-h3">Ortak sayılan sütunlar</h3><p class="nc-hint"><i class="fas fa-link"></i> Birkaç görev yerini tek sütunda birlikte saydırabilirsiniz (ör. Pol-1 + Pol-2 + Pol-3 → Poliklinik). Aynı ay birden çok üyede çalışan asistan o ay için 1 ay sayılır. Ortak sütunu ayırınca her yer eski sayısına döner.</p>';
     h += v.groups.length ? v.groups.map(function (g) {
@@ -1949,6 +2140,8 @@
       el.disabled = false;
       var v = S.pc && S.pc.value, col = v && pcColumns(v, true).filter(function (c) { return c.key === key; })[0];
       if (col) el.value = pcFmt(pcTotal(v, id, col));
+      var tc = v && document.querySelector('#ncPcBody td[data-tot="' + id + '"]');
+      if (tc) tc.textContent = pcFmt(pcRowTotal(v, id, pcColumns(v))) || '0';
       if (ok) toast('Kaydedildi', 'ok');
     });
   }
@@ -2156,7 +2349,7 @@
     // Asistan listesi (aktif ve pasif tek listede, ekleme kutusu içinde) ve yanında Kıdem Düzenle
     h += '<div class="nc-toolbar"><button class="btn btn-dark" onclick="NobetCloud.toggleAsList()"><i class="fas ' + (S.showAsList ? 'fa-chevron-up' : 'fa-chevron-down') + '"></i> Asistan Listesi <span class="nc-count" style="background:#fff;color:#0f172a">' + list.length + '</span></button>' +
       '<button class="btn btn-dark" onclick="NobetCloud.toggleSeniority()"><i class="fas ' + (S.showSeniority ? 'fa-chevron-up' : 'fa-sort-amount-down') + '"></i> Kıdem Düzenle</button>' +
-      '<button class="btn" style="background:#0ea5e9;color:#fff" onclick="NobetCloud.openPlaceCounter()" title="Her asistanın hangi görev yerinde kaç ay çalıştığı"><i class="fas fa-table"></i> Görev Yeri Sayacı</button></div>';
+      '<button class="btn" style="background:#0ea5e9;color:#fff" onclick="NobetCloud.openPlaceCounter()" title="Her asistanın hangi görev yerinde kaç ay çalıştığı ve kaç aylık olduğu"><i class="fas fa-table"></i> Görev Yerleri ve Süresi</button></div>';
     if (S.showSeniority) h += '<div class="nc-subbox" style="margin-bottom:10px"><h3 class="nc-h3" style="margin-top:0">Kıdem Sırası</h3>' + renderSeniority() + '</div>';
     if (S.showAsList) {
       h += '<div class="nc-subbox">' +
@@ -2435,8 +2628,9 @@
     if (opts.pdf) {
       // Resim önceden hazırlanır: paylaşma menüsü dokunur dokunmaz açılsın (iPhone gecikmeli açılışa izin vermez)
       var ready = function () { btn.disabled = false; btn.innerHTML = '<i class="fas fa-share-square"></i> Paylaş'; };
-      var pdfDoc = null; try { pdfDoc = opts.pdf(); } catch (e) { pdfDoc = null; }
-      if (pdfDoc) pdfToJpegFile(pdfDoc, opts.fname || 'liste').then(function (f) { file = f; ready(); }, function (e) { console.warn('Resim hazırlanamadı:', e); ready(); });
+      var pdfDoc = null; try { pdfDoc = opts.image ? null : opts.pdf(); } catch (e) { pdfDoc = null; }
+      var src = opts.image ? opts.image() : pdfDoc ? pdfToJpegFile(pdfDoc, opts.fname || 'liste') : null; // opts.image: hazır resim (Promise<File>)
+      if (src) src.then(function (f) { file = f; ready(); }, function (e) { console.warn('Resim hazırlanamadı:', e); ready(); });
       else ready();
     }
     btn.onclick = function () {
@@ -3694,6 +3888,13 @@
       '.nc-pc-table thead th{position:sticky;top:0;background:#f1f5f9;z-index:2;font-weight:700;padding:8px 6px;color:#0f172a}',
       '.nc-pc-table .nc-pc-name{position:sticky;left:0;background:#fff;z-index:1;text-align:left;font-weight:600;padding:4px 10px;max-width:180px;overflow:hidden;text-overflow:ellipsis}',
       '.nc-pc-table thead .nc-pc-name{z-index:3;background:#f1f5f9}.nc-pc-table tbody tr:hover td,.nc-pc-table tbody tr:hover .nc-pc-name{background:#f8fafc}',
+      '.nc-pc-nm{display:block}.nc-pc-ten{position:relative;display:inline-block;color:#dc2626;font-style:italic;font-weight:400;font-size:.74rem;cursor:pointer;line-height:1.2}',
+      '.nc-pc-ten.empty{color:#94a3b8}.nc-pc-ten:hover{text-decoration:underline}.nc-pc-ten input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;border:0;padding:0}',
+      '.nc-pc-table .nc-pc-tot{position:sticky;right:0;background:#fef3c7;font-weight:800;min-width:56px;z-index:1}.nc-pc-table thead .nc-pc-tot{z-index:3;background:#fde68a}',
+      '.nc-pc-exp{display:inline-flex;flex-wrap:wrap;gap:6px;margin-left:auto}',
+      '.nc-pc-cols{display:flex;flex-direction:column;gap:4px}.nc-pc-colrow{display:flex;align-items:center;gap:8px;border:1px solid #e2e8f0;border-radius:8px;padding:5px 8px}',
+      '.nc-pc-colrow label{flex:1;display:flex;align-items:center;gap:6px;flex-wrap:wrap;cursor:pointer}.nc-pc-colrow small{color:#64748b}.nc-pc-colrow.off{background:#f8fafc;color:#94a3b8}.nc-pc-colrow.off b{text-decoration:line-through}',
+      '.nc-pc-pen{border:1px solid #cbd5e1;background:#fff;border-radius:6px;color:#2563eb;cursor:pointer;padding:4px 8px}.nc-pc-pen:hover{background:#eff6ff}',
       '.nc-pc-in{width:48px;padding:5px 2px;border:1px solid #cbd5e1;border-radius:6px;text-align:center;font:inherit;font-weight:700;color:#0f172a;background:#fff}',
       '@media (max-width:520px){.nc-pc-table .nc-pc-name{max-width:110px;padding:4px 6px;font-size:.8rem}.nc-pc-modal{width:100vw;max-width:100vw}}',
       '.nc-pc-in:focus{outline:2px solid #0ea5e9;border-color:#0ea5e9}.nc-pc-in::placeholder{color:#cbd5e1;font-weight:400}.nc-pc-in:disabled{opacity:.6}',
@@ -3807,7 +4008,7 @@
     // Test kancası: verilen istek satırlarıyla aktarım önizlemesini hesaplar (hiçbir şeyi kaydetmez)
     _setMsgRows: function (rows) { S.msg.rows = rows; },
     _previewImport: function (rows, opts) { var old = S.msg.rows; S.msg.rows = rows; try { return planCalendarImport(false, opts); } finally { S.msg.rows = old; } },
-    openPlaceCounter: openPlaceCounter, pcSet: pcSet, pcBlur: pcBlur, pcMonth: pcMonth, pcHide: pcHide, pcGroup: pcGroup, pcUngroup: pcUngroup,
+    openPlaceCounter: openPlaceCounter, pcExport: pcExport, pcStart: pcSetStart, pcRenameCol: pcRenameCol, pcSet: pcSet, pcBlur: pcBlur, pcMonth: pcMonth, pcHide: pcHide, pcGroup: pcGroup, pcUngroup: pcUngroup,
     pcView: function (v) { S.pcView = v; renderPlaceCounter(); },
     toggleSeniority: function () { S.showSeniority = !S.showSeniority; renderPanel(); },
     senMove: function (i, dir) { var o = seniorityState().order; if (o[i]) seniorityMove(o[i], dir); },
