@@ -1726,13 +1726,14 @@
   //           off: ['YYYY-MM'] (sayıma katılmayan aylar), hidden: [yer | 'g:<id>'], groups: [{id, name, members: [yer]}],
   //           names: {yer: 'sayaçta görünen kısa ad'}, start: {asistanId: 'YYYY-MM-DD' (asistanlığa başlama)},
   //           order: [sütun anahtarı] (sizin belirlediğiniz sütun sırası; listede olmayan yeni yerler sona eklenir),
+  //           hideA: [asistan id] (yalnız bu sayaçtan çıkarılan asistanlar; programı etkilemez, sayıları saklanır),
   //           extra: [{id, name}] (yalnız sayaçta olan, elle sayılan sütunlar; anahtarı 'x:<id>', programın görev yerlerine eklenmez) }
   // 'Joker' sütunu: o ayın 1. Jokeri otomatik +1 ay sayılır (Servis'te ayrıca sayılmaz); diğer Jokerler elle girilir.
   // 'Servis Kıdemlisi' ve 'Konsültan' sütunları: sorumlusu (ve o görev yerine yazılanlar) burada sayılır, Servis'te ayrıca sayılmaz.
   // Kayıtlar hep görev yerinin asıl adıyla tutulur; kısa ad yalnızca görünüştür, aylık eşleştirme asıl adla yapılır.
   // Elle yazılan sayı her zaman son karardır: kayıt, o anki otomatik ay sayısı düşülerek düzeltme olarak tutulur.
   var PC_KEY = 'place_counter', PC_JOKER = 'Joker', PC_KONS = 'Konsültan', PC_SK = 'Servis Kıdemlisi', PC_SEP = [PC_SK, PC_KONS];
-  function pcEmpty() { return { base: {}, adj: {}, months: {}, off: [], hidden: [], groups: [], names: {}, start: {}, order: [], extra: [] }; }
+  function pcEmpty() { return { base: {}, adj: {}, months: {}, off: [], hidden: [], groups: [], names: {}, start: {}, order: [], extra: [], hideA: [] }; }
   function pcNorm(v) {
     var o = pcEmpty(); v = v && typeof v === 'object' ? v : {};
     Object.keys(o).forEach(function (k) { if (v[k] != null && typeof v[k] === typeof o[k] && Array.isArray(v[k]) === Array.isArray(o[k])) o[k] = v[k]; });
@@ -1761,8 +1762,19 @@
     }).catch(function (e) { if (silent) console.warn('Görev Yeri Sayacı:', e); else alertBox('Kaydedilemedi', C.friendlyError(e)); return false; });
     return S._pcQ;
   }
-  function pcAssistants() {
+  function pcAllAssistants() {
     return ((S.defs && S.defs.assistants) || []).filter(function (a) { return a.is_active; }).sort(byOrder);
+  }
+  function pcAssistants() { // sayaçtan çıkarılanlar tabloda, toplamda ve çıktılarda görünmez
+    var h = (S.pc && S.pc.value && S.pc.value.hideA) || [];
+    return pcAllAssistants().filter(function (a) { return h.indexOf(a.id) < 0; });
+  }
+  function pcHideA(id, hide) {
+    var a = pcAllAssistants().filter(function (x) { return x.id === id; })[0]; if (!a) return;
+    pcSave(function (x) {
+      var has = x.hideA.indexOf(id) >= 0; if (has === !!hide) return false;
+      if (hide) x.hideA.push(id); else x.hideA = x.hideA.filter(function (k) { return k !== id; });
+    }).then(function (ok) { renderPlaceCounter(); if (ok) toast(hide ? a.full_name + ' sayaçtan çıkarıldı' : a.full_name + ' sayaca geri getirildi', 'ok'); });
   }
   // Programdaki (3. Çalışma Yerleri → Görev Yerleri) güncel ayın görev yeri listesi: { asistanId: [yer] }
   /* global workplaceUnits, getWorkplacePeople */
@@ -2170,9 +2182,14 @@
       '<p class="nc-hint"><i class="fas fa-info-circle"></i> Kutulara her asistanın o görev yerinde kaç ay çalıştığını yazın (ör. 3 veya 1,5). ' +
       'Her ay 3. Çalışma Yerleri sayfasındaki <b>Görev Yerleri</b> listesi kendiliğinden eklenir (o aydaki görev yeri için +1 ay); o ayın <b>1. Jokeri</b> Joker sütununda, <b>Servis Kıdemlisi</b> ve <b>Konsültan</b> kendi sütunlarında sayılır (Servis\'te ayrıca sayılmazlar); diğer Jokerleri elle girersiniz. ' +
       'Yazdığınız sayı her zaman son karardır. Sütunların yerini başlığı sürükleyerek (telefonda <i class="fas fa-grip-vertical"></i> tutamacından) ya da <i class="fas fa-chevron-left"></i> <i class="fas fa-chevron-right"></i> ile değiştirebilirsiniz. ' +
+      'Bir asistanı yalnız bu sayaçtan çıkarmak için adının yanındaki <i class="fas fa-user-minus"></i> düğmesine basın (program etkilenmez; aşağıdan geri getirebilirsiniz). ' +
       'Asistan adının altındaki kırmızı yazıya dokunup asistanlığa başlama tarihini girin; kaç aylık olduğu o güne göre hesaplanır. ' +
       'Çıktılar (Yazdır, PDF, Word, PNG) herkesi tek sayfada gösterir ve doğrudan paylaşılabilir.</p>';
-    if (!list.length) { box.innerHTML = h + '<div class="nc-empty">Aktif asistan yok.</div>'; return; }
+    var gone = pcAllAssistants().filter(function (a) { return v.hideA.indexOf(a.id) >= 0; });
+    var goneH = gone.length ? '<div class="nc-subbox nc-pc-gone"><b><i class="fas fa-user-slash"></i> Sayaçtan çıkarılanlar (' + gone.length + ')</b>' +
+      '<p class="nc-hint" style="margin:4px 0 6px">Yalnız bu sayaçtan çıkarıldılar; programda, nöbet listesinde ve diğer yerlerde değişiklik olmaz. Sayıları saklanır, geri getirince aynen döner.</p>' +
+      gone.map(function (a) { return '<button type="button" class="nc-pc-chip" data-a="' + esc(a.id) + '" onclick="NobetCloud.pcHideA(this.getAttribute(\'data-a\'),false)" title="Sayaca geri getir"><i class="fas fa-undo"></i> ' + esc(a.full_name) + '</button>'; }).join('') + '</div>' : '';
+    if (!list.length) { box.innerHTML = h + '<div class="nc-empty">' + (gone.length ? 'Bütün asistanlar sayaçtan çıkarılmış.' : 'Aktif asistan yok.') + '</div>' + goneH; return; }
     if (!cols.length) { box.innerHTML = h + '<div class="nc-empty">Görünen görev yeri yok. "Sütunları Düzenle"den açabilirsiniz.</div>'; return; }
     h += '<div class="nc-pc-wrap"><table class="nc-pc-table"><thead><tr><th class="nc-pc-name">Asistan</th>' + cols.map(function (c, i) {
       var dk = ' data-c="' + esc(c.key) + '"';
@@ -2181,7 +2198,7 @@
         '<button type="button" title="Sağa taşı"' + dk + (i < cols.length - 1 ? '' : ' disabled') + ' onclick="NobetCloud.pcMoveCol(this.getAttribute(\'data-c\'),1,true)"><i class="fas fa-chevron-right"></i></button></span></th>';
     }).join('') + '<th class="nc-pc-tot">Toplam</th></tr></thead><tbody>' + list.map(function (a) {
       var tn = pcTenure(v.start[a.id]), sv = v.start[a.id] || '';
-      return '<tr><th class="nc-pc-name"><span class="nc-pc-nm">' + esc(a.full_name) + '</span>' +
+      return '<tr><th class="nc-pc-name"><span class="nc-pc-nm">' + esc(a.full_name) + '</span><button type="button" class="nc-pc-out" data-a="' + esc(a.id) + '" title="Bu asistanı yalnız sayaçtan çıkar (program etkilenmez)" onclick="NobetCloud.pcHideA(this.getAttribute(\'data-a\'),true)"><i class="fas fa-user-minus"></i></button>' +
         '<label class="nc-pc-ten' + (tn ? '' : ' empty') + '" title="' + esc(tn ? tn.title + ' · değiştirmek için dokunun' : 'Asistanlığa başlama tarihini girin') + '">' +
         esc(tn ? tn.text : 'başlangıç tarihi girin') +
         '<input type="date" value="' + esc(sv) + '" data-a="' + esc(a.id) + '" aria-label="' + esc(a.full_name + ' başlangıç tarihi') + '" onclick="try{this.showPicker()}catch(e){}" onchange="NobetCloud.pcStart(this.getAttribute(\'data-a\'),this.value)"></label></th>' + cols.map(function (c) {
@@ -2190,7 +2207,7 @@
           ' title="' + esc(a.full_name + ' · ' + c.name + (au ? ' · otomatik eklenen: ' + au + ' ay' : '')) + '"' +
           ' onfocus="this.select()" onkeydown="if(event.key===\'Enter\')this.blur()" onchange="NobetCloud.pcSet(this)" onblur="NobetCloud.pcBlur()"></td>';
       }).join('') + '<td class="nc-pc-tot" data-tot="' + esc(a.id) + '">' + (pcFmt(pcRowTotal(v, a.id, cols)) || '0') + '</td></tr>';
-    }).join('') + '</tbody></table></div>';
+    }).join('') + '</tbody></table></div>' + goneH;
     box.innerHTML = h;
     pcBindDrag(box.querySelector('.nc-pc-table thead tr'), 'x');
   }
@@ -2335,67 +2352,110 @@
     });
   }
 
-  // ------------------------------------------------------------------ İstekleri Düzenle (istenen gün alma açık/kapalı, kişi bazında)
+  // ------------------------------------------------------------------ İstekleri Düzenle: İstekler / İstenmeyenler / İzinler
+  // request_settings = { enabled, blocked, allowed, limit, limits,  unwanted: {...}, permit: {..., weekdayOnly} } (kurallar sunucuda da denetlenir)
+  var REQ_KINDS = {
+    wanted:   { tab: 'İstekler',      icon: 'fa-check',          color: '#16a34a', noun: 'istenen gün',   Noun: 'İstenen gün' },
+    unwanted: { tab: 'İstenmeyenler', icon: 'fa-ban',            color: '#dc2626', noun: 'istenmeyen gün', Noun: 'İstenmeyen gün' },
+    permit:   { tab: 'İzinler',       icon: 'fa-umbrella-beach', color: '#0284c7', noun: 'izin',          Noun: 'İzin' }
+  };
   async function loadReqSettings() {
     var r = await C.getClient().from('app_settings').select('*').eq('key', 'request_settings').maybeSingle();
     S.reqSet = r.error ? { error: C.friendlyError(r.error) } : { row: r.data, value: (r.data && r.data.value) || { enabled: true, blocked: [] } };
     renderReqSettings();
   }
-  async function saveReqSettings(value) {
+  async function saveReqSettings(value, msg) {
     var c = C.getClient(), row = S.reqSet && S.reqSet.row;
     var r = row ? await c.from('app_settings').update({ value: value }).eq('key', 'request_settings').eq('version', row.version).select()
                 : await c.from('app_settings').insert({ key: 'request_settings', value: value }).select();
     if (r.error || !r.data || !r.data.length) { alertBox('Kaydedilemedi', r.error ? C.friendlyError(r.error) : 'Ayar başka bir oturumda değişti; güncel hâli yüklendi.'); return loadReqSettings(); }
     S.reqSet = { row: r.data[0], value: r.data[0].value };
     renderReqSettings();
-    toast('İstek ayarı kaydedildi', 'ok');
+    toast(msg || 'İstek ayarı kaydedildi', 'ok');
   }
   function openReqSettings() {
-    S.reqQ = '';
-    ensureModal('ncReqSetModal', '<div class="modal-content nc-modal-sm" style="max-width:600px">' +
+    S.reqQ = ''; S.reqTab = S.reqTab || 'wanted';
+    ensureModal('ncReqSetModal', '<div class="modal-content nc-modal-sm nc-req-modal">' +
       '<div class="modal-header"><h2><i class="fas fa-sliders-h" style="color:var(--primary)"></i> İstekleri Düzenle</h2><span class="close-modal" onclick="NobetCloud.close(\'ncReqSetModal\')">&times;</span></div>' +
       '<div id="ncReqSetBody"><div class="nc-empty"><i class="fas fa-spinner fa-spin"></i> Yükleniyor…</div></div></div>');
     $('ncReqSetModal').style.zIndex = 4000; // istekler penceresinin üstünde açılsın
     show('ncReqSetModal');
     loadReqSettings();
   }
+  function reqNum(x) { return typeof x === 'number' && isFinite(x) && x >= 0 ? Math.floor(x) : null; }
+  // Bir türün ayarı (istenen gün eski yerinde, diğerleri kendi anahtarında)
+  function reqCfg(v, kind) {
+    var c = (kind === 'wanted' ? v : v[kind]) || {}, lim = {};
+    Object.keys(c.limits && typeof c.limits === 'object' ? c.limits : {}).forEach(function (k) { var n = reqNum(c.limits[k]); if (n != null) lim[k] = n; });
+    var o = { enabled: c.enabled !== false, blocked: Array.isArray(c.blocked) ? c.blocked.slice() : [], allowed: Array.isArray(c.allowed) ? c.allowed.slice() : [], limit: reqNum(c.limit), limits: lim };
+    if (kind === 'permit') o.weekdayOnly = c.weekdayOnly !== false;
+    return o;
+  }
+  function reqValue() { return JSON.parse(JSON.stringify((S.reqSet && S.reqSet.value) || {})); }
+  function reqPut(kind, fn, msg) {
+    var v = reqValue(), c = reqCfg(v, kind);
+    if (fn(c) === false) return;
+    if (kind === 'wanted') Object.assign(v, c); else v[kind] = c;
+    saveReqSettings(v, msg);
+  }
   function renderReqSettings() {
     var box = $('ncReqSetBody'); if (!box) return;
     var st = S.reqSet; if (!st) return;
     if (st.error) { box.innerHTML = '<div class="nc-warn">' + esc(st.error) + '</div>'; return; }
+    var kind = S.reqTab || 'wanted', K = REQ_KINDS[kind], all = st.value || {};
+    var h = '<div class="nc-req-tabs">' + Object.keys(REQ_KINDS).map(function (k) {
+      var c = reqCfg(all, k);
+      return '<button type="button" class="nc-req-tab' + (k === kind ? ' on' : '') + '" onclick="NobetCloud.reqSetTab(\'' + k + '\')"><i class="fas ' + REQ_KINDS[k].icon + '" style="color:' + REQ_KINDS[k].color + '"></i> ' + REQ_KINDS[k].tab +
+        ' <small class="nc-badge ' + (c.enabled ? 'green' : 'gray') + '">' + (c.enabled ? 'açık' : 'kapalı') + '</small></button>';
+    }).join('') + '</div>';
     // Genel açıkken herkes açık, 'blocked' kapalı; genel kapalıyken herkes kapalı, 'allowed' açık
-    var v = reqSetValue(), on = v.enabled;
+    var v = reqCfg(all, kind), on = v.enabled;
     var isOn = function (id) { return on ? v.blocked.indexOf(id) < 0 : v.allowed.indexOf(id) >= 0; };
     var act = activeAssistants(), q = lc(S.reqQ || '');
     var vis = act.filter(function (a) { return !q || lc(a.full_name).indexOf(q) >= 0; });
     var nOpen = act.filter(function (a) { return isOn(a.id); }).length;
-    var h = '<label class="nc-switch-row"><span><b>Kullanıcılardan istenen gün al</b><br><small>' + (on ? 'Açık: personel takvimde istenen gün işaretleyip gönderebilir.' : 'Kapalı: personel sayfasındaki "İstenen" düğmesi görünür ama silik ve basılamaz. İstenmeyen gün, izin ve mesaj gönderilebilir.') + '</small></span>' +
+    h += '<label class="nc-switch-row"><span><b>Kullanıcılardan ' + K.noun + ' al</b><br><small>' + (on ? 'Açık: personel takvimde ' + K.noun + ' işaretleyip gönderebilir.' : 'Kapalı: personel sayfasındaki "' + (kind === 'permit' ? 'İzinli' : K.Noun.replace(' gün', '')) + '" düğmesi görünür ama silik ve basılamaz. Diğer işaretler ve mesaj gönderilebilir.') + '</small></span>' +
       '<input type="checkbox" class="nc-switch" ' + (on ? 'checked' : '') + ' onchange="NobetCloud.reqSetGlobal(this.checked)"></label>';
-    h += '<h3 class="nc-h3">Kişilere göre istenen gün alma <span class="nc-count">' + nOpen + ' / ' + act.length + '</span></h3>' +
-      '<p class="nc-hint"><i class="fas fa-info-circle"></i> ' + (on ? 'Genel anahtar açık: herkesten istenen gün alınır; istediğiniz kişiyi kapatabilirsiniz.' : 'Genel anahtar kapalı: kimseden istenen gün alınmaz; istediğiniz kişiyi açabilirsiniz.') + '</p>' +
+    h += '<div class="nc-req-lim"><label><b>Herkes için en çok</b> <input class="nc-input nc-req-num" type="number" min="0" max="31" inputmode="numeric" placeholder="sınırsız" value="' + (v.limit == null ? '' : v.limit) + '" onchange="NobetCloud.reqSetLimit(this.value)"> ' + K.noun + '</label>' +
+      '<small>Boş bırakırsanız sınır yoktur. Kişiye özel sınırı aşağıdaki listeden verebilirsiniz; kişiye özel sınır genel sınırın yerine geçer.</small></div>';
+    if (kind === 'permit') h += '<label class="nc-switch-row"><span><b>İzin yalnız hafta içi günlere yazılabilsin</b><br><small>' + (v.weekdayOnly ? 'Açık: cumartesi ve pazar günlerine izin işaretlenemez.' : 'Kapalı: hafta sonuna da izin yazılabilir.') + '</small></span>' +
+      '<input type="checkbox" class="nc-switch" ' + (v.weekdayOnly ? 'checked' : '') + ' onchange="NobetCloud.reqSetWeekday(this.checked)"></label>';
+    h += '<h3 class="nc-h3">Kişilere göre ' + K.noun + ' <span class="nc-count">' + nOpen + ' / ' + act.length + '</span></h3>' +
+      '<p class="nc-hint"><i class="fas fa-info-circle"></i> ' + (on ? 'Genel anahtar açık: herkesten ' + K.noun + ' alınır; istediğiniz kişiyi kapatabilirsiniz.' : 'Genel anahtar kapalı: kimseden ' + K.noun + ' alınmaz; istediğiniz kişiyi açabilirsiniz.') + ' Sayı kutusu o kişinin en çok kaç ' + K.noun + ' işaretleyebileceğidir.</p>' +
       '<input class="nc-input" placeholder="Ad yazarak arayın…" value="' + esc(S.reqQ || '') + '" oninput="NobetCloud.reqSetFilter(this.value)" id="ncReqSetSearch" style="margin-bottom:6px">' +
       '<div class="nc-genlist">' + (vis.length ? vis.map(function (a) {
-        var ok = isOn(a.id);
-        return '<label class="nc-genitem nc-req"><span class="nc-name">' + esc(a.full_name) + '</span><span class="nc-badge ' + (ok ? 'green' : 'gray') + '">' + (ok ? 'İstenen gün alınır' : 'İstenen gün alınmaz') + '</span>' +
-          '<input type="checkbox" class="nc-switch" ' + (ok ? 'checked' : '') + ' onchange="NobetCloud.reqSetPerson(\'' + a.id + '\',this.checked)"></label>';
+        var ok = isOn(a.id), pl = v.limits[a.id];
+        return '<div class="nc-genitem nc-req"><span class="nc-name">' + esc(a.full_name) + '</span><span class="nc-badge ' + (ok ? 'green' : 'gray') + '">' + (ok ? K.Noun + ' alınır' : K.Noun + ' alınmaz') + '</span>' +
+          '<input class="nc-input nc-req-num" type="number" min="0" max="31" inputmode="numeric" title="' + esc(a.full_name) + ' için en çok ' + K.noun + ' (boş: genel sınır)" placeholder="' + (v.limit == null ? '∞' : v.limit) + '" value="' + (pl == null ? '' : pl) + '" data-a="' + a.id + '" onchange="NobetCloud.reqSetPersonLimit(this.getAttribute(\'data-a\'),this.value)"' + (ok ? '' : ' disabled') + '>' +
+          '<input type="checkbox" class="nc-switch" ' + (ok ? 'checked' : '') + ' aria-label="' + esc(a.full_name) + '" onchange="NobetCloud.reqSetPerson(\'' + a.id + '\',this.checked)"></div>';
       }).join('') : '<div class="nc-empty">Eşleşen asistan yok.</div>') + '</div>';
     box.innerHTML = h;
     var sInp = $('ncReqSetSearch'); if (sInp && S.reqQ) { sInp.focus(); sInp.setSelectionRange(S.reqQ.length, S.reqQ.length); }
   }
-  function reqSetValue() {
-    var v = (S.reqSet && S.reqSet.value) || {};
-    return { enabled: v.enabled !== false, blocked: Array.isArray(v.blocked) ? v.blocked.slice() : [], allowed: Array.isArray(v.allowed) ? v.allowed.slice() : [] };
+  function reqParse(t) {
+    t = String(t == null ? '' : t).trim(); if (!t) return null;
+    var n = Number(t); if (!isFinite(n) || n < 0 || n > 31 || Math.floor(n) !== n) return undefined;
+    return n;
   }
   // Genel anahtar değişince kişi istisnaları sıfırlanır: açıkken herkes açık, kapalıyken herkes kapalı görünür
-  function reqSetGlobal(on) { saveReqSettings({ enabled: !!on, blocked: [], allowed: [] }); }
+  function reqSetGlobal(on) { var K = REQ_KINDS[S.reqTab || 'wanted']; reqPut(S.reqTab || 'wanted', function (c) { c.enabled = !!on; c.blocked = []; c.allowed = []; }, K.Noun + ' alımı ' + (on ? 'açıldı' : 'kapatıldı')); }
   function reqSetPerson(id, on) {
-    var v = reqSetValue();
-    v.blocked = v.blocked.filter(function (x) { return x !== id; });
-    v.allowed = v.allowed.filter(function (x) { return x !== id; });
-    if (v.enabled && !on) v.blocked.push(id);
-    if (!v.enabled && on) v.allowed.push(id);
-    saveReqSettings(v);
+    reqPut(S.reqTab || 'wanted', function (c) {
+      c.blocked = c.blocked.filter(function (x) { return x !== id; });
+      c.allowed = c.allowed.filter(function (x) { return x !== id; });
+      if (c.enabled && !on) c.blocked.push(id);
+      if (!c.enabled && on) c.allowed.push(id);
+    });
   }
+  function reqSetLimit(t) {
+    var n = reqParse(t); if (n === undefined) { alertBox('Geçersiz sayı', '0 ile 31 arasında bir tam sayı yazın ya da sınırsız için boş bırakın.'); return renderReqSettings(); }
+    reqPut(S.reqTab || 'wanted', function (c) { if (c.limit === n) return false; c.limit = n; }, n == null ? 'Genel sınır kaldırıldı' : 'Genel sınır: en çok ' + n);
+  }
+  function reqSetPersonLimit(id, t) {
+    var n = reqParse(t); if (n === undefined) { alertBox('Geçersiz sayı', '0 ile 31 arasında bir tam sayı yazın ya da genel sınır için boş bırakın.'); return renderReqSettings(); }
+    reqPut(S.reqTab || 'wanted', function (c) { if ((c.limits[id] == null ? null : c.limits[id]) === n) return false; if (n == null) delete c.limits[id]; else c.limits[id] = n; }, 'Kişiye özel sınır kaydedildi');
+  }
+  function reqSetWeekday(on) { reqPut('permit', function (c) { c.weekdayOnly = !!on; }, on ? 'İzin yalnız hafta içi' : 'Hafta sonuna da izin yazılabilir'); }
 
 
 
@@ -4047,7 +4107,7 @@
       '.nc-pc-table thead th{position:sticky;top:0;background:#f1f5f9;z-index:2;font-weight:700;padding:8px 6px;color:#0f172a}',
       '.nc-pc-table .nc-pc-name{position:sticky;left:0;background:#fff;z-index:1;text-align:left;font-weight:600;padding:4px 10px;max-width:180px;overflow:hidden;text-overflow:ellipsis}',
       '.nc-pc-table thead .nc-pc-name{z-index:3;background:#f1f5f9}.nc-pc-table tbody tr:hover td,.nc-pc-table tbody tr:hover .nc-pc-name{background:#f8fafc}',
-      '.nc-pc-nm{display:block}.nc-pc-ten{position:relative;display:inline-block;color:#dc2626;font-style:italic;font-weight:400;font-size:.74rem;cursor:pointer;line-height:1.2}',
+      '.nc-pc-nm{display:inline}.nc-pc-ten{position:relative;display:table;color:#dc2626;font-style:italic;font-weight:400;font-size:.74rem;cursor:pointer;line-height:1.2}',
       '.nc-pc-ten.empty{color:#94a3b8}.nc-pc-ten:hover{text-decoration:underline}.nc-pc-ten input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;border:0;padding:0}',
       '.nc-pc-table .nc-pc-tot{position:sticky;right:0;background:#fef3c7;font-weight:800;min-width:56px;z-index:1}.nc-pc-table thead .nc-pc-tot{z-index:3;background:#fde68a}',
       '.nc-pc-exp{display:inline-flex;flex-wrap:wrap;gap:6px;margin-left:auto}',
@@ -4060,6 +4120,9 @@
       '.nc-pc-table thead th.nc-pc-dr{cursor:grab}.nc-pc-colrow.nc-pc-dr{cursor:grab}.nc-pc-dragging{opacity:.35}',
       '.nc-pc-drop-b{box-shadow:inset 3px 0 0 #0ea5e9}.nc-pc-drop-a{box-shadow:inset -3px 0 0 #0ea5e9}.nc-pc-colrow.nc-pc-drop-b{box-shadow:inset 0 3px 0 #0ea5e9}.nc-pc-colrow.nc-pc-drop-a{box-shadow:inset 0 -3px 0 #0ea5e9}',
       '.nc-pc-ghost{position:fixed;z-index:100001;pointer-events:none;transform:translate(-50%,-130%);background:#0ea5e9;color:#fff;font-weight:700;font-size:.85rem;padding:5px 10px;border-radius:8px;box-shadow:0 8px 20px rgba(0,0,0,.25);white-space:nowrap}',
+      '.nc-req-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}.nc-req-tab{flex:1;min-width:140px;border:1px solid #cbd5e1;background:#f8fafc;border-radius:10px;padding:9px 10px;font-weight:600;cursor:pointer;font-size:.92rem}.nc-req-tab.on{background:#eff6ff;border-color:#3b82f6;box-shadow:0 0 0 2px #bfdbfe}',
+      '.nc-req-lim{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px 10px;margin:8px 0}.nc-req-lim label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.nc-req-lim small{color:#64748b;display:block;margin-top:4px}.nc-req-modal{width:760px!important;max-width:96%!important}.nc-req-num{width:76px!important;flex:none!important;min-width:0;padding:4px 6px!important;text-align:center}.nc-genitem.nc-req .nc-req-num{height:30px}',
+      '.nc-pc-out{border:0;background:none;color:#94a3b8;cursor:pointer;padding:0 2px;margin-left:4px;font-size:.78rem;vertical-align:baseline}.nc-pc-out:hover{color:#dc2626}.nc-pc-gone{margin-top:10px}.nc-pc-gone .nc-pc-chip{cursor:pointer;margin:2px 4px 2px 0}',
       '.nc-pc-tag{background:#e0f2fe;color:#0369a1;border-radius:999px;padding:1px 7px;font-size:.7rem;font-weight:600}.nc-pc-del{color:#dc2626}.nc-pc-del:hover{background:#fef2f2}',
       '.nc-pc-pen{border:1px solid #cbd5e1;background:#fff;border-radius:6px;color:#2563eb;cursor:pointer;padding:4px 8px}.nc-pc-pen:hover{background:#eff6ff}',
       '.nc-pc-in{width:48px;padding:5px 2px;border:1px solid #cbd5e1;border-radius:6px;text-align:center;font:inherit;font-weight:700;color:#0f172a;background:#fff}',
@@ -4084,7 +4147,7 @@
       'input.nc-switch::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .2s ease}',
       'input.nc-switch:checked{background:#16a34a}input.nc-switch:checked::after{transform:translateX(20px)}',
       'input.nc-switch:focus-visible{outline:2px solid #93c5fd;outline-offset:2px}',
-      '.nc-genitem.nc-req{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:10px 12px}',
+      '.nc-genitem.nc-req{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;gap:10px;padding:10px 12px}',
       '.nc-genitem.nc-req .nc-name{overflow-wrap:anywhere}',
       '@media (max-width:520px){.nc-genitem.nc-req{grid-template-columns:minmax(0,1fr) auto;row-gap:4px}.nc-genitem.nc-req .nc-badge{grid-row:2;grid-column:1;justify-self:start}.nc-genitem.nc-req input.nc-switch{grid-row:1 / span 2;grid-column:2}}',
       '.nc-idea{align-items:flex-start}.nc-idea-text{flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;color:#0f172a}.nc-idea-text small{display:block;color:#94a3b8;font-size:.72rem;margin-top:3px}',
@@ -4175,7 +4238,7 @@
     // Test kancası: verilen istek satırlarıyla aktarım önizlemesini hesaplar (hiçbir şeyi kaydetmez)
     _setMsgRows: function (rows) { S.msg.rows = rows; },
     _previewImport: function (rows, opts) { var old = S.msg.rows; S.msg.rows = rows; try { return planCalendarImport(false, opts); } finally { S.msg.rows = old; } },
-    openPlaceCounter: openPlaceCounter, pcExport: pcExport, pcMoveCol: pcMoveCol, pcDraft: pcDraftSave, pcAddExtra: pcAddExtra, pcDelExtra: pcDelExtra,
+    openPlaceCounter: openPlaceCounter, pcExport: pcExport, pcMoveCol: pcMoveCol, pcDraft: pcDraftSave, pcAddExtra: pcAddExtra, pcDelExtra: pcDelExtra, pcHideA: pcHideA,
     pcExtraDraft: function (t) { S.pcExtraDraft = t; }, pcStart: pcSetStart, pcRenameCol: pcRenameCol, pcSet: pcSet, pcBlur: pcBlur, pcHide: pcHide, pcGroup: pcGroup, pcUngroup: pcUngroup,
     pcView: function (v) { S.pcView = v; renderPlaceCounter(); },
     toggleSeniority: function () { S.showSeniority = !S.showSeniority; renderPanel(); },
@@ -4201,6 +4264,7 @@
     annPick: function (id, on) { if (on) S.annSel[id] = true; else delete S.annSel[id]; renderAnnList(); },
     annAll: function (on) { if (on) annVisible().forEach(function (a) { S.annSel[a.id] = true; }); else S.annSel = {}; renderAnnList(); },
     openReqSettings: openReqSettings, reqSetGlobal: reqSetGlobal, reqSetPerson: reqSetPerson,
+    reqSetTab: function (k) { S.reqTab = k; S.reqQ = ''; renderReqSettings(); }, reqSetLimit: reqSetLimit, reqSetPersonLimit: reqSetPersonLimit, reqSetWeekday: reqSetWeekday,
     openNotifySettings: openNotifySettings, notifySet: notifySet, notifySetAll: notifySetAll, notifyView: notifyView, staffNotifyOn: staffNotifyOn,
     reqSetFilter: function (v) { S.reqQ = v; renderReqSettings(); },
     archOpen: archOpen, archDelete: archDelete, archUpload: archUpload, archUploadOpen: archUploadOpen, archInfo: archInfo, archTipPlace: archTipPlace,

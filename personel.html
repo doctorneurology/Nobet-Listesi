@@ -15,8 +15,8 @@
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script defer src="vendor/supabase-js-2.45.4.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-<script defer src="config.js?v=20261225g"></script>
-<script defer src="cloud-core.js?v=20261225g"></script>
+<script defer src="config.js?v=20261226a"></script>
+<script defer src="cloud-core.js?v=20261226a"></script>
 <style>
   :root { --primary:#0f172a; --accent:#3b82f6; --ok:#16a34a; --err:#dc2626; --bg:#f1f5f9; --border:#e2e8f0; --muted:#64748b; }
   * { box-sizing: border-box; }
@@ -555,23 +555,47 @@ document.addEventListener('DOMContentLoaded', function () {
 
   function draftKey() { return DRAFT_PREFIX + (state.me ? state.me.id : '') + '_' + (state.period ? state.period.id : ''); }
 
-  // Yönetici "istenen gün" alımını kapattıysa (genel ya da bu kişi için) "İstenen" aracı görünür ama basılamaz.
-  // İstenmeyen gün, izinli gün ve mesaj her durumda gönderilebilir.
+  // Yönetici İstenen / İstenmeyen / İzinli gün alımını (genel ya da bu kişi için) kapatabilir ve en çok kaç gün
+  // işaretlenebileceğini sınırlayabilir; izin yalnız hafta içine yazılabilir kuralı da olabilir. Kapalı araç görünür ama basılamaz.
+  // Mesaj her durumda gönderilebilir. Kurallar sunucuda da denetlenir.
+  var KINDS = ['wanted', 'unwanted', 'permit'];
+  var KIND_LABEL = { wanted: 'İstenen gün', unwanted: 'İstenmeyen gün', permit: 'İzin' };
   state.reqAllowed = true;
+  state.kinds = { wanted: { allowed: true, limit: null }, unwanted: { allowed: true, limit: null }, permit: { allowed: true, limit: null, weekdayOnly: false } };
+  function kindOk(k) { var c = state.kinds[k]; return !c || c.allowed !== false; }
+  function kindCount(k) { return Object.keys(state.marks).filter(function (d) { return state.marks[d] === k; }).length; }
+  function isWeekend(k) { return parseIso(k).getDay() % 6 === 0; }
   async function applyReqPermission() {
-    try { var r = await client.rpc('my_request_permission'); if (!r.error && r.data) state.reqAllowed = r.data.allowed !== false; } catch (e) {}
-    var tw = document.querySelector('#calTools .t-wanted'); if (!tw) return;
-    tw.disabled = !state.reqAllowed;
-    tw.classList.toggle('req-off', !state.reqAllowed);
-    tw.title = state.reqAllowed ? '' : 'İstenen gün alımı şu anda kapalı';
-    if (!state.reqAllowed && state.tool === 'wanted') { // varsayılan araç İstenmeyen olur
-      state.tool = 'unwanted';
-      document.querySelectorAll('#calTools .tool').forEach(function (x) { x.classList.toggle('active', x.getAttribute('data-tool') === 'unwanted'); });
+    try {
+      var r = await client.rpc('my_request_permission');
+      if (!r.error && r.data) {
+        var kd = r.data.kinds, wantedOld = r.data.allowed !== false;
+        KINDS.forEach(function (k) {
+          var c = kd && kd[k];
+          state.kinds[k] = { allowed: c ? c.allowed !== false : (k === 'wanted' ? wantedOld : true), limit: c && typeof c.limit === 'number' ? c.limit : null, weekdayOnly: !!(c && c.weekdayOnly) };
+        });
+      }
+    } catch (e) {}
+    state.reqAllowed = kindOk('wanted');
+    document.querySelectorAll('#calTools .tool').forEach(function (b) {
+      var k = b.getAttribute('data-tool'); if (!state.kinds[k]) return;
+      var ok = kindOk(k);
+      b.disabled = !ok; b.classList.toggle('req-off', !ok);
+      b.title = ok ? '' : KIND_LABEL[k] + ' alımı şu anda kapalı';
+    });
+    if (state.kinds[state.tool] && !kindOk(state.tool)) { // varsayılan araç açık olan ilk araç olur
+      state.tool = KINDS.filter(kindOk)[0] || 'eraser';
+      document.querySelectorAll('#calTools .tool').forEach(function (x) { x.classList.toggle('active', x.getAttribute('data-tool') === state.tool); });
     }
+    var closed = KINDS.filter(function (k) { return !kindOk(k); }).map(function (k) { return KIND_LABEL[k]; });
+    var rules = [];
+    KINDS.forEach(function (k) { var c = state.kinds[k]; if (kindOk(k) && c.limit != null) rules.push(KIND_LABEL[k] + ': en çok ' + c.limit + ' gün'); });
+    if (kindOk('permit') && state.kinds.permit.weekdayOnly) rules.push('İzin yalnız hafta içi günlere yazılabilir');
     var n = $('mReqOff');
-    if (!state.reqAllowed) {
+    if (closed.length || rules.length) {
       if (!n) { n = document.createElement('div'); n.id = 'mReqOff'; n.className = 'hint'; n.style.cssText = 'margin:6px 0 0;color:#64748b'; $('calTools').parentNode.insertBefore(n, $('calTools').nextSibling); }
-      n.innerHTML = '<i class="fas fa-lock"></i> İstenen gün alımı şu anda kapalı. İstenmeyen gün, izin ve mesaj gönderebilirsiniz.';
+      n.innerHTML = (closed.length ? '<div><i class="fas fa-lock"></i> ' + C.esc(closed.join(', ')) + ' alımı şu anda kapalı. Diğer işaretleri ve mesaj gönderebilirsiniz.</div>' : '') +
+        (rules.length ? '<div><i class="fas fa-info-circle"></i> ' + C.esc(rules.join(' · ')) + '</div>' : '');
     } else if (n) n.remove();
     updateWantNote();
   }
@@ -689,14 +713,14 @@ document.addEventListener('DOMContentLoaded', function () {
       if (blk) el.title = 'İstenen bir güne 2 günden yakın; istenen gün olarak seçilemez'; else el.removeAttribute('title');
     });
   }
-  function rejectDay() {
+  function rejectDay(msg) {
     var box = $('calBox');
     box.classList.remove('reject'); void box.offsetWidth; box.classList.add('reject');
     clearTimeout(state.rejectT); state.rejectT = setTimeout(function () { box.classList.remove('reject'); }, 700);
     try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) {}
     var w = $('calWarn');
     if (!w) { w = document.createElement('div'); w.id = 'calWarn'; w.className = 'calwarn'; box.parentNode.insertBefore(w, box.nextSibling); }
-    w.innerHTML = '<i class="fas fa-exclamation-circle"></i> İstenen günler arasında en az 2 gün boşluk olmalı; bu gün seçilemez.';
+    w.innerHTML = '<i class="fas fa-exclamation-circle"></i> ' + C.esc(msg || 'İstenen günler arasında en az 2 gün boşluk olmalı; bu gün seçilemez.');
     clearTimeout(state.warnT); state.warnT = setTimeout(function () { w.innerHTML = ''; }, 3500);
   }
   function paintDay(el, toggle) {
@@ -704,7 +728,11 @@ document.addEventListener('DOMContentLoaded', function () {
     var v = state.tool === 'eraser' ? null : state.tool;
     if (toggle && v && state.marks[k] === v) v = null; // aynı renge tekrar dokunmak işareti kaldırır
     if ((state.marks[k] || null) === v) return;
-    if (v === 'wanted' && !state.reqAllowed) return; // istenen gün alımı kapalı
+    if (v && state.kinds[v] && !kindOk(v)) return; // bu işaretin alımı kapalı
+    if (v === 'permit' && state.kinds.permit.weekdayOnly && isWeekend(k)) { rejectDay('İzin yalnız hafta içi günlere yazılabilir; hafta sonuna izin yazılamaz.'); return; }
+    if (v && state.kinds[v] && state.kinds[v].limit != null && state.marks[k] !== v && kindCount(v) >= state.kinds[v].limit) {
+      rejectDay(state.kinds[v].limit ? KIND_LABEL[v] + ' için en çok ' + state.kinds[v].limit + ' gün işaretleyebilirsiniz.' : KIND_LABEL[v] + ' işaretlenemez.'); return;
+    }
     if (v === 'wanted' && wantedNear(k)) { rejectDay(); return; }
     if (v) state.marks[k] = v; else delete state.marks[k];
     // Takvime işaret konunca kutudaki "İstek yok." yazısı kendiliğinden kalkar
@@ -759,9 +787,18 @@ document.addEventListener('DOMContentLoaded', function () {
     if (!body.trim() && !Object.keys(state.marks).length) { body = NO_REQUEST; $('mText').value = body; updateStatus(); }
     // Sonradan istek yapıldıysa eski "İstek yok." yazısı gönderilmez
     else if (body.trim() === NO_REQUEST && Object.keys(state.marks).length) { body = ''; $('mText').value = ''; updateStatus(); }
-    // İstenen gün alımı kapalıyken istenen işaretler gönderilmez (istenmeyen, izin ve mesaj gider)
+    // Alımı kapalı olan işaretler ve hafta sonuna yazılmış izinler gönderilmez (diğer işaretler ve mesaj gider)
     var dropped = 0;
-    if (!state.reqAllowed) Object.keys(state.marks).forEach(function (d) { if (state.marks[d] === 'wanted') { delete state.marks[d]; dropped++; } });
+    Object.keys(state.marks).forEach(function (d) {
+      var k = state.marks[d];
+      if ((state.kinds[k] && !kindOk(k)) || (k === 'permit' && state.kinds.permit.weekdayOnly && isWeekend(d))) { delete state.marks[d]; dropped++; }
+    });
+    var over = KINDS.filter(function (k) { return kindOk(k) && state.kinds[k].limit != null && kindCount(k) > state.kinds[k].limit; });
+    if (over.length) {
+      if (dropped) { refreshDayClasses(); saveDraft(); updateStatus(); }
+      setMsg('mMsg', over.map(function (k) { return KIND_LABEL[k] + ' için en çok ' + state.kinds[k].limit + ' gün işaretleyebilirsiniz (şu an ' + kindCount(k) + ')'; }).join('. ') + '. Fazla günleri silip yeniden gönderin.');
+      return;
+    }
     if (dropped) { refreshDayClasses(); saveDraft(); if (!body.trim() && !Object.keys(state.marks).length) { body = NO_REQUEST; $('mText').value = body; } updateStatus(); }
     var btn = $('mSend'); btn.disabled = true;
     try {
@@ -774,7 +811,7 @@ document.addEventListener('DOMContentLoaded', function () {
       state.message = r.data;
       try { sessionStorage.removeItem(draftKey()); } catch (e) {}
       updateStatus();
-      setMsg('mMsg', dropped ? 'İstekleriniz kaydedildi. İstenen gün alımı kapalı olduğu için ' + dropped + ' istenen gün gönderilmedi.' : 'İstekleriniz kaydedildi.', true);
+      setMsg('mMsg', dropped ? 'İstekleriniz kaydedildi. Alımı kapalı olduğu ya da kurala uymadığı için ' + dropped + ' işaret gönderilmedi.' : 'İstekleriniz kaydedildi.', true);
     } catch (err) {
       var m = C.friendlyError(err);
       if (/yetkiniz yok/.test(m)) m = 'Kaydedilemedi. Dönem kapatılmış veya hesabınız pasife alınmış olabilir. Yaptıklarınız bu sekmede saklanıyor.';
