@@ -2063,15 +2063,30 @@
   }
 
   // ------------------------------------------------------------------ Süt İzni (app_settings 'milk_leave', yalnızca yönetici)
-  // { list: { asistanId: '13:30' | '15:30' } } — süt iznindeki asistanın mesaiden çıkış saati.
-  // 6. Joker sayfası: süt iznindeki asistan özellikli bir birimde tek başına çalışıyorsa, o saatten sonra birimin boş kaldığı
-  // kırmızı uyarıyla gösterilir (ilerlemeyi engellemez).
+  // { list: { asistanId: '13:30' | '15:30' | '' }, days: { asistanId: { 'YYYY-MM-DD': '13:30' | '15:30' } } }
+  // list: her hafta içi gün geçerli saat (boş = yalnızca takvimde işaretli günler). days: takvimden güne özel saat (list'in önüne geçer).
+  // Hafta sonu takvimde işaretlenemez. 6. Joker sayfası: süt iznindeki asistan özellikli bir birimde tek başına çalışıyorsa,
+  // o gün çıkış saatinden sonra birimin boş kaldığı kırmızı uyarıyla gösterilir (ilerlemeyi engellemez).
   var MILK_TIMES = ['13:30', '15:30'];
+  var MILK_DOW = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
+  var MILK_AY = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
+  function milkClean(v) {
+    var list = {}, days = {};
+    var L = (v && v.list && typeof v.list === 'object') ? v.list : {}, D = (v && v.days && typeof v.days === 'object') ? v.days : {};
+    Object.keys(L).forEach(function (id) { list[id] = MILK_TIMES.indexOf(L[id]) >= 0 ? L[id] : ''; });
+    Object.keys(D).forEach(function (id) {
+      var o = {}; Object.keys(D[id] || {}).forEach(function (k) { if (/^\d{4}-\d{2}-\d{2}$/.test(k) && MILK_TIMES.indexOf(D[id][k]) >= 0 && !milkIsWeekend(k)) o[k] = D[id][k]; });
+      if (Object.keys(o).length) { days[id] = o; if (list[id] === undefined) list[id] = ''; }
+    });
+    return { list: list, days: days };
+  }
+  function milkIsWeekend(ds) { var p = ds.split('-'), d = new Date(+p[0], +p[1] - 1, +p[2]).getDay(); return d === 0 || d === 6; }
   async function loadMilk() {
     try {
       var r = await C.getClient().from('app_settings').select('*').eq('key', 'milk_leave').maybeSingle();
       if (r.error) return;
-      S.milk = { row: r.data || null, list: (r.data && r.data.value && r.data.value.list && typeof r.data.value.list === 'object') ? r.data.value.list : {} };
+      var c = milkClean(r.data && r.data.value);
+      S.milk = { row: r.data || null, list: c.list, days: c.days };
     } catch (e) { return; }
     milkChanged();
   }
@@ -2079,14 +2094,24 @@
     try { if (typeof window.refreshYbJokerWarnings === 'function') window.refreshYbJokerWarnings(); } catch (e) {}
     if ($('ncMilkBody') && !S.milkDirty) { S.milkDraft = null; renderMilk(); }
   }
-  // Program (index.html) için: ad → çıkış saati
-  window.__nobetMilkByName = function () {
-    var out = {}, list = (S.milk && S.milk.list) || {};
-    ((S.defs && S.defs.assistants) || []).forEach(function (a) { if (a.is_active && MILK_TIMES.indexOf(list[a.id]) >= 0) out[String(a.full_name || '').trim()] = list[a.id]; });
+  // Program (index.html) için: o gün (YYYY-MM-DD) süt izninde olanların adı → çıkış saati. Tarih verilmezse varsayılan saatler.
+  window.__nobetMilkByName = function (ds) {
+    var out = {}, m = S.milk || {}, list = m.list || {}, days = m.days || {};
+    if (ds && /^\d{4}-\d{2}-\d{2}$/.test(ds) && milkIsWeekend(ds)) return out; // hafta sonu süt izni yok
+    ((S.defs && S.defs.assistants) || []).forEach(function (a) {
+      if (!a.is_active || list[a.id] === undefined) return;
+      var t = (ds && days[a.id] && days[a.id][ds]) || list[a.id];
+      if (MILK_TIMES.indexOf(t) >= 0) out[String(a.full_name || '').trim()] = t;
+    });
     return out;
   };
+  function milkStartMonth() {
+    var el = document.getElementById('startDate'), v = el && el.value;
+    var m = /^(\d{4})-(\d{2})/.exec(v || ''); if (m) return { y: +m[1], m: +m[2] - 1 };
+    var d = new Date(); return { y: d.getFullYear(), m: d.getMonth() };
+  }
   function openMilk() {
-    S.milkDraft = null; S.milkDirty = false;
+    S.milkDraft = null; S.milkDirty = false; S.milkCal = null;
     ensureModal('ncMilkModal', '<div class="modal-content nc-modal-sm nc-milk-modal">' +
       '<div class="modal-header"><h2><i class="fas fa-baby" style="color:#db2777"></i> Süt İzni</h2><span class="close-modal" onclick="NobetCloud.close(\'ncMilkModal\')">&times;</span></div>' +
       '<div id="ncMilkBody"><div class="nc-empty"><i class="fas fa-spinner fa-spin"></i> Yükleniyor…</div></div></div>');
@@ -2094,46 +2119,105 @@
     show('ncMilkModal');
     loadMilk().then(renderMilk);
   }
+  function milkDayCount(id) { var d = S.milkDraft && S.milkDraft.days[id]; return d ? Object.keys(d).length : 0; }
+  function renderMilkCal(id) {
+    var c = S.milkCal, d = (S.milkDraft.days[id] = S.milkDraft.days[id] || {}), brush = c.brush;
+    var first = new Date(c.y, c.m, 1), lead = (first.getDay() + 6) % 7, n = new Date(c.y, c.m + 1, 0).getDate();
+    var pad = function (x) { return String(x).padStart(2, '0'); };
+    var h = '<div class="nc-milk-cal"><div class="nc-milk-calbar">' +
+      '<button type="button" class="nc-milk-nav" onclick="NobetCloud.milkMonth(-1)" title="Önceki ay"><i class="fas fa-chevron-left"></i></button>' +
+      '<b>' + MILK_AY[c.m] + ' ' + c.y + '</b>' +
+      '<button type="button" class="nc-milk-nav" onclick="NobetCloud.milkMonth(1)" title="Sonraki ay"><i class="fas fa-chevron-right"></i></button>' +
+      '<span class="nc-milk-brush">İşaretle: ' + ['13:30', '15:30', ''].map(function (x) {
+        return '<button type="button" class="nc-milk-b' + (brush === x ? ' sel' : '') + (x ? '' : ' del') + '" data-t="' + x + '" onclick="NobetCloud.milkBrush(this.getAttribute(\'data-t\'))">' + (x || '<i class="fas fa-eraser"></i> Sil') + '</button>';
+      }).join('') + '</span></div>' +
+      '<div class="nc-milk-grid">' + MILK_DOW.map(function (w, i) { return '<div class="nc-milk-dow' + (i > 4 ? ' we' : '') + '">' + w + '</div>'; }).join('');
+    for (var i = 0; i < lead; i++) h += '<div></div>';
+    for (var day = 1; day <= n; day++) {
+      var ds = c.y + '-' + pad(c.m + 1) + '-' + pad(day), dow = new Date(c.y, c.m, day).getDay(), we = dow === 0 || dow === 6, t = d[ds];
+      if (we) h += '<div class="nc-milk-day we" title="Hafta sonu işaretlenemez"><span>' + day + '</span></div>';
+      else h += '<button type="button" class="nc-milk-day' + (t ? ' t' + t.slice(0, 2) : '') + '" data-d="' + ds + '" onclick="NobetCloud.milkDay(this.getAttribute(\'data-d\'))"><span>' + day + '</span><small>' + (t || '') + '</small></button>';
+    }
+    h += '</div><p class="nc-hint" style="margin:6px 0 0">Üstten saati seçip günlere dokunun; aynı saate tekrar dokunmak o günü temizler. Takvimde işaretli günlerde o saat geçerlidir' +
+      (S.milkDraft.list[id] ? '; işaretsiz hafta içi günlerde varsayılan <b>' + S.milkDraft.list[id] + '</b> geçerlidir.' : '; varsayılan saat seçilmediği için yalnızca işaretli günler süt izni sayılır.') +
+      ' Hafta sonları işaretlenemez.</p></div>';
+    return h;
+  }
   function renderMilk() {
     var box = $('ncMilkBody'); if (!box) return;
-    if (!S.milkDraft) S.milkDraft = JSON.parse(JSON.stringify((S.milk && S.milk.list) || {}));
+    if (!S.milkDraft) S.milkDraft = JSON.parse(JSON.stringify({ list: (S.milk && S.milk.list) || {}, days: (S.milk && S.milk.days) || {} }));
     var d = S.milkDraft, act = activeAssistants();
-    var n = act.filter(function (a) { return d[a.id] !== undefined; }).length;
-    var h = '<p class="nc-hint"><i class="fas fa-info-circle"></i> Süt izninde olan asistanları seçin ve mesaiden çıkış saatini belirleyin (13:30 seçilirse asistan 13:30\'da çıkar). ' +
+    var n = act.filter(function (a) { return d.list[a.id] !== undefined; }).length;
+    var h = '<p class="nc-hint"><i class="fas fa-info-circle"></i> Süt izninde olan asistanları seçin. Her gün aynı saatte çıkıyorsa <b>13:30</b> ya da <b>15:30</b> seçin; günlere göre değişiyorsa <b>Takvim</b>\'den gün gün işaretleyin (ikisi birlikte de olur: takvimdeki gün, varsayılan saatin önüne geçer). ' +
       'Süt iznindeki asistan bir özellikli birimde tek başına çalışıyorsa <b>6. Joker</b> sayfasında o saatten sonra birimin boş kaldığı kırmızı uyarıyla gösterilir; liste hazırlamanız engellenmez. ' +
       'Değişiklikler en altta <b>Onayla</b> deyince kaydedilir.</p>' +
       '<h3 class="nc-h3">Asistanlar <span class="nc-count">' + n + ' seçili</span></h3><div class="nc-genlist nc-milk-list">' +
       act.map(function (a) {
-        var on = d[a.id] !== undefined, t = d[a.id];
+        var on = d.list[a.id] !== undefined, t = d.list[a.id], dc = milkDayCount(a.id), open = S.milkCal && S.milkCal.id === a.id;
         return '<div class="nc-milk-row' + (on ? ' on' : '') + '"><label class="nc-milk-nm"><input type="checkbox" ' + (on ? 'checked' : '') + ' data-a="' + esc(a.id) + '" onchange="NobetCloud.milkPick(this.getAttribute(\'data-a\'),this.checked)"> ' + esc(a.full_name) + '</label>' +
           '<span class="nc-milk-times">' + MILK_TIMES.map(function (x) {
             return '<button type="button" class="nc-milk-t' + (on && t === x ? ' sel' : '') + '"' + (on ? '' : ' disabled') + ' data-a="' + esc(a.id) + '" data-t="' + x + '" onclick="NobetCloud.milkTime(this.getAttribute(\'data-a\'),this.getAttribute(\'data-t\'))"><i class="far fa-clock"></i> ' + x + '</button>';
-          }).join('') + '</span></div>';
+          }).join('') +
+          '<button type="button" class="nc-milk-t nc-milk-calbtn' + (open ? ' sel' : '') + '"' + (on ? '' : ' disabled') + ' data-a="' + esc(a.id) + '" onclick="NobetCloud.milkCal(this.getAttribute(\'data-a\'))"><i class="far fa-calendar-alt"></i> Takvim' + (dc ? ' (' + dc + ' gün)' : '') + '</button></span>' +
+          (on && open ? renderMilkCal(a.id) : '') + '</div>';
       }).join('') + '</div>' +
       '<div class="nc-row-end" style="margin-top:12px"><button class="btn btn-ghost nc-ghost" onclick="NobetCloud.close(\'ncMilkModal\')">Vazgeç</button>' +
       '<button class="btn btn-primary" id="ncMilkSave" onclick="NobetCloud.milkSave()"><i class="fas fa-check"></i> Onayla</button></div>';
+    var sc = box.querySelector('.nc-milk-list'), top = sc ? sc.scrollTop : 0;
     box.innerHTML = h;
+    sc = box.querySelector('.nc-milk-list'); if (sc) sc.scrollTop = top;
   }
   function milkPick(id, on) {
     if (!S.milkDraft) return; S.milkDirty = true;
-    if (on) S.milkDraft[id] = S.milkDraft[id] || null; else delete S.milkDraft[id];
+    if (on) { if (S.milkDraft.list[id] === undefined) S.milkDraft.list[id] = ''; }
+    else { delete S.milkDraft.list[id]; delete S.milkDraft.days[id]; if (S.milkCal && S.milkCal.id === id) S.milkCal = null; }
     renderMilk();
   }
-  function milkTime(id, t) { if (!S.milkDraft || MILK_TIMES.indexOf(t) < 0) return; S.milkDirty = true; S.milkDraft[id] = t; renderMilk(); }
+  // Varsayılan saat: aynı saate tekrar basmak kaldırır (yalnızca takvim günleri kalır)
+  function milkTime(id, t) {
+    if (!S.milkDraft || MILK_TIMES.indexOf(t) < 0 || S.milkDraft.list[id] === undefined) return; S.milkDirty = true;
+    S.milkDraft.list[id] = S.milkDraft.list[id] === t ? '' : t; renderMilk();
+  }
+  function milkCal(id) {
+    if (!S.milkDraft || S.milkDraft.list[id] === undefined) return;
+    if (S.milkCal && S.milkCal.id === id) S.milkCal = null;
+    else { var s = milkStartMonth(); S.milkCal = { id: id, y: s.y, m: s.m, brush: S.milkCal ? S.milkCal.brush : '13:30' }; }
+    renderMilk();
+  }
+  function milkMonth(k) { var c = S.milkCal; if (!c) return; var d = new Date(c.y, c.m + k, 1); c.y = d.getFullYear(); c.m = d.getMonth(); renderMilk(); }
+  function milkBrush(t) { if (!S.milkCal) return; S.milkCal.brush = MILK_TIMES.indexOf(t) >= 0 ? t : ''; renderMilk(); }
+  function milkDay(ds) {
+    var c = S.milkCal; if (!c || !S.milkDraft || !/^\d{4}-\d{2}-\d{2}$/.test(ds) || milkIsWeekend(ds)) return;
+    var d = (S.milkDraft.days[c.id] = S.milkDraft.days[c.id] || {});
+    S.milkDirty = true;
+    if (!c.brush || d[ds] === c.brush) delete d[ds]; else d[ds] = c.brush;
+    if (!Object.keys(d).length) delete S.milkDraft.days[c.id];
+    renderMilk();
+  }
+  function milkSummaryDays(o) {
+    var by = { '13:30': [], '15:30': [] };
+    Object.keys(o || {}).sort().forEach(function (k) { var p = k.split('-'); by[o[k]].push(+p[2] + '.' + (+p[1])); });
+    return MILK_TIMES.filter(function (t) { return by[t].length; }).map(function (t) { return t + ': ' + by[t].join(', '); }).join('; ');
+  }
   function milkSave() {
-    var d = S.milkDraft || {}, act = activeAssistants();
-    var sel = act.filter(function (a) { return d[a.id] !== undefined; });
-    var noTime = sel.filter(function (a) { return MILK_TIMES.indexOf(d[a.id]) < 0; });
-    if (noTime.length) { alertBox('Saat seçin', 'Şu asistanlar için çıkış saati (13:30 veya 15:30) seçilmedi: ' + noTime.map(function (a) { return a.full_name; }).join(', ') + '.'); return; }
-    var list = {}; sel.forEach(function (a) { list[a.id] = d[a.id]; });
-    var msg = sel.length ? 'Süt izninde olacak asistanlar:\n' + sel.map(function (a) { return '• ' + a.full_name + ' — ' + d[a.id] + '\'da çıkar'; }).join('\n') : 'Hiçbir asistan süt izninde olmayacak.';
+    var d = S.milkDraft || { list: {}, days: {} }, act = activeAssistants();
+    var sel = act.filter(function (a) { return d.list[a.id] !== undefined; });
+    var none = sel.filter(function (a) { return !d.list[a.id] && !milkDayCount(a.id); });
+    if (none.length) { alertBox('Saat seçin', 'Şu asistanlar için çıkış saati (13:30 ya da 15:30) seçilmedi, takvimde de gün işaretlenmedi: ' + none.map(function (a) { return a.full_name; }).join(', ') + '.'); return; }
+    var value = milkClean({ list: d.list, days: d.days });
+    Object.keys(value.list).forEach(function (id) { if (!sel.some(function (a) { return a.id === id; })) { delete value.list[id]; delete value.days[id]; } });
+    var msg = sel.length ? 'Süt izninde olacak asistanlar:\n' + sel.map(function (a) {
+      var parts = []; if (d.list[a.id]) parts.push('her hafta içi gün ' + d.list[a.id] + '\'da çıkar');
+      if (milkDayCount(a.id)) parts.push((d.list[a.id] ? 'takvimdeki günler — ' : 'yalnızca takvimdeki günler — ') + milkSummaryDays(value.days[a.id]));
+      return '• ' + a.full_name + ': ' + parts.join('; ');
+    }).join('\n') : 'Hiçbir asistan süt izninde olmayacak.';
     C.dialog({ title: 'Süt İzni onayı', message: msg + '\n\nKaydedilsin mi?', okText: 'Onayla', cancelText: 'Vazgeç' }).then(async function (ok) {
       if (!ok) return;
-      var c = C.getClient(), row = S.milk && S.milk.row, value = { list: list };
+      var c = C.getClient(), row = S.milk && S.milk.row;
       var r = row ? await c.from('app_settings').update({ value: value }).eq('key', 'milk_leave').eq('version', row.version).select()
                   : await c.from('app_settings').insert({ key: 'milk_leave', value: value }).select();
       if (r.error || !r.data || !r.data.length) { alertBox('Kaydedilemedi', r.error ? C.friendlyError(r.error) : 'Süt izni başka bir oturumda değişti; güncel hâli yüklendi.'); S.milkDirty = false; S.milkDraft = null; return loadMilk().then(renderMilk); }
-      S.milk = { row: r.data[0], list: list }; S.milkDirty = false; S.milkDraft = null;
+      S.milk = { row: r.data[0], list: value.list, days: value.days }; S.milkDirty = false; S.milkDraft = null; S.milkCal = null;
       toast('Süt izni kaydedildi', 'ok');
       NobetCloud.close('ncMilkModal');
       milkChanged();
@@ -4562,8 +4646,13 @@
       '.nc-oj-modal{width:1100px!important;max-width:97%!important}.nc-oj-status{margin:6px 0;font-size:.88rem}.nc-oj-ok{color:#15803d;font-weight:600}.nc-oj-warn{color:#b45309;font-weight:600}',
       '.nc-oj-wrap{overflow:auto;max-height:55vh;border:1px solid #e2e8f0;border-radius:10px;margin:8px 0}.nc-oj-table{border-collapse:collapse;width:100%;font-size:.85rem}.nc-oj-table th{background:#dcfce7;position:sticky;top:0;z-index:1;padding:3px}',
       '.nc-oj-table td{border-top:1px solid #f1f5f9;padding:2px}.nc-oj-table input,.nc-oj-table textarea{width:100%;min-width:84px;box-sizing:border-box;border:1px solid #e2e8f0;border-radius:6px;padding:4px 5px;font:inherit;text-align:center;background:#fff}.nc-oj-table textarea{resize:vertical;font-weight:600}',
-      '.nc-milk-modal{width:560px!important;max-width:96%!important}.nc-milk-list{max-height:55vh}.nc-milk-row{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid #f1f5f9;flex-wrap:wrap}.nc-milk-row.on{background:#fdf2f8}',
+      '.nc-milk-modal{width:640px!important;max-width:96%!important}.nc-milk-list{max-height:55vh}.nc-milk-row{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid #f1f5f9;flex-wrap:wrap}.nc-milk-row.on{background:#fdf2f8}',
       '.nc-milk-nm{flex:1;display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer;min-width:160px}.nc-milk-nm input{width:18px;height:18px;margin:0}.nc-milk-times{display:flex;gap:6px}',
+      '.nc-milk-modal{width:640px!important}.nc-milk-cal{flex-basis:100%;background:#fff;border:1px solid #fbcfe8;border-radius:10px;padding:10px;margin-top:4px}.nc-milk-calbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}.nc-milk-calbar b{min-width:110px;text-align:center}',
+      '.nc-milk-nav{border:1px solid #cbd5e1;background:#fff;border-radius:8px;width:30px;height:30px;cursor:pointer}.nc-milk-brush{margin-left:auto;display:flex;gap:5px;align-items:center;font-size:.85rem;color:#475569}.nc-milk-b{border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:4px 9px;font-weight:600;cursor:pointer;font-size:.82rem}',
+      '.nc-milk-b.sel{background:#db2777;border-color:#db2777;color:#fff}.nc-milk-b.del.sel{background:#475569;border-color:#475569}.nc-milk-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}.nc-milk-dow{text-align:center;font-size:.75rem;font-weight:700;color:#64748b}.nc-milk-dow.we{color:#cbd5e1}',
+      '.nc-milk-day{border:1px solid #e2e8f0;background:#fff;border-radius:8px;min-height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;padding:2px;font:inherit}.nc-milk-day span{font-weight:700;font-size:.9rem}.nc-milk-day small{font-size:.68rem;font-weight:700;min-height:.8rem}',
+      '.nc-milk-day.we{background:#f1f5f9;color:#cbd5e1;cursor:not-allowed;border-style:dashed}.nc-milk-day.t13{background:#db2777;border-color:#db2777;color:#fff}.nc-milk-day.t15{background:#7c3aed;border-color:#7c3aed;color:#fff}',
       '.nc-milk-t{border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:5px 10px;font-weight:600;cursor:pointer;font-size:.85rem}.nc-milk-t:disabled{opacity:.35;cursor:not-allowed}.nc-milk-t.sel{background:#db2777;border-color:#db2777;color:#fff}',
       '.nc-pc-out{border:0;background:none;color:#94a3b8;cursor:pointer;padding:0 2px;margin-left:4px;font-size:.78rem;vertical-align:baseline}.nc-pc-out:hover{color:#dc2626}.nc-pc-gone{margin-top:10px}.nc-pc-gone .nc-pc-chip{cursor:pointer;margin:2px 4px 2px 0}',
       '.nc-pc-table th.nc-pc-nt{font-style:italic;font-weight:600;color:#64748b}.nc-pc-tag-nt{background:#f1f5f9;color:#64748b}',
@@ -4684,7 +4773,7 @@
     _setMsgRows: function (rows) { S.msg.rows = rows; },
     _previewImport: function (rows, opts) { var old = S.msg.rows; S.msg.rows = rows; try { return planCalendarImport(false, opts); } finally { S.msg.rows = old; } },
     openPlaceCounter: openPlaceCounter, pcExport: pcExport, pcMoveCol: pcMoveCol, pcDraft: pcDraftSave, pcAddExtra: pcAddExtra, pcDelExtra: pcDelExtra, pcHideA: pcHideA,
-    openMilk: openMilk, milkPick: milkPick, milkTime: milkTime, milkSave: milkSave,
+    openMilk: openMilk, milkPick: milkPick, milkTime: milkTime, milkSave: milkSave, milkCal: milkCal, milkMonth: milkMonth, milkBrush: milkBrush, milkDay: milkDay,
     openOldJoker: openOldJoker, ojFile: ojFile, ojSet: ojSet, ojRow: ojRow, ojExport: ojExport,
     pcExtraDraft: function (t) { S.pcExtraDraft = t; }, pcStart: pcSetStart, pcRenameCol: pcRenameCol, pcSet: pcSet, pcBlur: pcBlur, pcHide: pcHide, pcGroup: pcGroup, pcUngroup: pcUngroup,
     pcView: function (v) { S.pcView = v; renderPlaceCounter(); },
