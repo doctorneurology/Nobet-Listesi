@@ -378,6 +378,7 @@
       ensureMirroredWork();
       seedDutyTargets();
       loadMilk();
+      loadGender();
       return true;
     } catch (e) {
       console.warn('Tanımlar alınamadı:', e);
@@ -2062,6 +2063,120 @@
     if (typeof window.nbSaveFile === 'function') window.nbSaveFile(b, 'joker_listesi_duzeltilmis.doc', 'application/msword'); else deliverFile(b, 'joker_listesi_duzeltilmis.doc', 'application/msword');
   }
 
+  // ------------------------------------------------------------------ Cinsiyet (app_settings 'assistant_gender', yalnızca yönetici)
+  // Sistem adın ilk adından (Türkçe ad sözlüğü) kadın/erkek bulur; bulamazsa ya da ad iki cinsiyette de kullanılıyorsa boş bırakır.
+  // Yöneticinin elle atadığı değer her zaman önce gelir: { set: { asistanId: 'K' | 'E' } }.
+  // Asistan Listesi'nde adın solunda pembe kadın / mavi erkek simgesi; belirsizse gri "?" (tıklayınca atanır).
+  // Süt İzni listesinde yalnızca kadın asistanlar görünür.
+  var GENDER_F = ('ayşe fatma zeynep elif emine hatice merve büşra esra kübra zehra meryem sümeyye rabia tuğba özlem derya ebru gamze gül gülşen ' +
+    'gülsüm hülya sevgi sevim songül şule tülay yasemin yeliz zerrin aslı aslıhan aylin aysel ayten aynur ayla aysu aybüke ayça ayçin aydan ' +
+    'buse burcu betül beyza başak banu bahar berna berrin bilge birsen buket büşra canan cansu ceren cemile damla dilek dilara dilan didem ' +
+    'duygu dudu ecem ece ecrin eda edanur ezgi elçin elvan emel esin esma eylül feride filiz funda fadime fatmanur fulya gizem gonca gökçe ' +
+    'gözde gülay gülbahar gülcan güler gülizar gülnur gülsen gülten günay gizem hacer hande havva hilal hümeyra hazal ilknur ipek irem ' +
+    'kader kevser kezban leyla lale melek melike meltem mine nazlı nazan nesrin neslihan nihal nilay nilgün nilüfer nur nuray nurcan nurten ' +
+    'nursel öykü özge özden pelin pınar rukiye saadet sabriye sadiye safiye sakine selda selin selma semra serap seda sedef sema semiha ' +
+    'serpil sevda sevil sevinç seyhan sibel simge sinem süheyla sultan şeyma şebnem şenay şerife şükran tuba tülin türkan ülkü ümran yağmur ' +
+    'yıldız zeliha zübeyde zuhal nisa nisanur azra defne ela elanur eslem esila asya beren berra buğlem cemre duru ecrin elif iclal irmak ' +
+    'meltem miray nehir nesibe öznur rümeysa sudenaz sude sena senanur şevval tuana zümra hilal hüsniye müzeyyen nermin perihan saliha ' +
+    'serra şeyda tijen yaren yeşim zerrin aysun aysima ayşegül ayşenur fatmagül gülseren hatun hayriye kamile mukaddes münevver nazife ' +
+    'necla nevin raziye refika rahime reyhan rüveyda sevtap tülay ümmühan vildan zekiye zehranur aleyna bengisu begüm berfin berivan ' +
+    'beril çağla çiğdem dicle dilşad ebrar esmanur fadimana gülhan gülümser hanife hatice ilayda ilkay işıl kardelen kumru mehtap mihriban ' +
+    'müge naz nagihan nilsu nurgül nurşen pakize rana reşide ruken sare semanur sena sennur sevcan sıla simay şeyma şilan tanyeli tuğçe ' +
+    'yonca zahide zara zeynepnur esengül gülnaz gülşah hümeyra cennet cemre feyza feyzanur hira kübranur nursena rabianur ' +
+    'sümeyra tuğba melisa melis mira nazlıcan yağız-k').split(/\s+/);
+  var GENDER_M = ('ahmet mehmet mustafa ali hüseyin hasan ibrahim ismail osman yusuf murat ömer ramazan halil süleyman abdullah mahmut recep ' +
+    'salih fatih kemal kadir emre burak serkan hakan erkan gökhan volkan onur oğuz okan orhan özkan cem can cengiz cihan coşkun erdem erdal ' +
+    'ercan erhan erol ersin ertan ertuğrul ferhat fikret furkan gürkan harun hayati ilhan ilker kaan kerem koray levent mert metin muhammed ' +
+    'muhammet musa nail necati nevzat nihat oktay orçun ozan rıza sedat selim selçuk semih serdar sinan şahin şükrü tamer taner tarık ' +
+    'tayfun tolga tuncay turgay uğur ufuk ünal yakup yasin yavuz yılmaz yiğit yunus zafer ziya abdulkadir abdurrahman adem adnan alper alp ' +
+    'arda aslan atakan avni aziz bahadır batuhan bekir bilal bora bülent caner celal cemal cevdet cüneyt davut doğan doğukan efe egemen ' +
+    'emin emrah enes engin enver eren ergün eyüp faruk fevzi galip gazi güven haluk hamza hikmet hilmi hulusi irfan kamil kenan kubilay ' +
+    'kürşat lütfü mazlum medeni mesut mithat muammer muharrem nazım nuri nusret oğuzhan ömür özgür polat rahmi rasim remzi rüştü sabri ' +
+    'sadık sait salim sami samet savaş seçkin selahattin sercan sezer sezgin şenol şeref şevket tahir talat tamer taylan tekin tevfik ' +
+    'turan tuncer turgut ulaş umut-e vahit vedat veli yahya yalçın yaşar yücel zekeriya zeki berkay berk barış baran batu berkan berkant ' +
+    'bilgehan boran burhan çağatay çağlar çetin deniz-e doruk ekrem eray erdi erdinç erman ertunç eyüphan göktuğ gökay görkem-e hakkı halit ' +
+    'hamdi hayrettin hüsnü işık-e kağan kazım kerim kutay mehmetali melih mücahit nebi necip nedim nejat numan oğulcan onurcan orkun ' +
+    'resul rıdvan sefa serhat serhan sertaç soner suat taha talha tayyip tuğrul utku yağız yasir yekta yetkin yusufcan zübeyir alican ' +
+    'emirhan emir eymen kuzey miraç ömerfaruk poyraz ensar ayhan aykut aytaç aytekin bayram bünyamin cafer celil cumali dursun ' +
+    'enis fahri feridun haydar hıdır ilyas kadri kasım kudret lokman maksut mevlüt muzaffer nurettin nurullah orhun reşat sadettin ' +
+    'seyfettin seyit şaban şakir şemsettin tufan ümit-e veysel yalın zülfikar abdülkadir abdulsamet anıl arif asım atilla aydın-e baki ' +
+    'barlas besim cemil cumhur ediz egehan eser-e fehmi feyzullah gökmen güray hilmi ihsan kayhan kerimcan mertcan necmettin oruç ' +
+    'özcan ozgur rauf rüzgar-e sabahattin samed sefer sırrı şükrü tahsin tuna-e uğurcan yüksel zahit').split(/\s+/);
+  // Hem kadın hem erkek adı olarak kullanılanlar: sistem atamaz, yöneticiye bırakır
+  var GENDER_U = 'deniz umut ümit evren özgür aydın eser ilkay ilke tuna derin ege doğa bilge görkem ışık rüzgar yağız aytaç'.split(' ');
+  var GENDER_MAP = null;
+  function genderMap() {
+    if (GENDER_MAP) return GENDER_MAP;
+    var m = {}, u = {};
+    GENDER_U.forEach(function (n) { u[n] = 1; });
+    GENDER_F.forEach(function (n) { n = n.replace(/-.*$/, ''); if (n && !u[n]) m[n] = 'K'; });
+    GENDER_M.forEach(function (n) { n = n.replace(/-.*$/, ''); if (!n || u[n]) return; m[n] = m[n] === 'K' ? 'U' : 'E'; });
+    Object.keys(u).forEach(function (n) { m[n] = 'U'; });
+    GENDER_MAP = m; return m;
+  }
+  // Addan tahmin: ilk ad (ve soyad hariç diğer adlar) sözlükte aranır. 'K' | 'E' | '' (belirsiz)
+  function genderGuess(fullName) {
+    var t = String(fullName || '').replace(/\b(dr|uzm|prof|doç|op)\.?\s+/gi, ' ').trim().toLocaleLowerCase('tr-TR').split(/\s+/).filter(Boolean);
+    if (!t.length) return '';
+    var names = t.length > 1 ? t.slice(0, -1) : t, m = genderMap(), seen = '';
+    for (var i = 0; i < names.length; i++) {
+      var g = m[names[i]];
+      if (g === 'K' || g === 'E') { if (seen && seen !== g) return ''; seen = g; if (i === 0) break; }
+    }
+    return seen;
+  }
+  async function loadGender() {
+    try {
+      var r = await C.getClient().from('app_settings').select('*').eq('key', 'assistant_gender').maybeSingle();
+      if (r.error) return;
+      var set = (r.data && r.data.value && r.data.value.set && typeof r.data.value.set === 'object') ? r.data.value.set : {};
+      S.gender = { row: r.data || null, set: set };
+    } catch (e) { return; }
+    if (isPanelOpen() && S.tab === 'assistants') renderPanel();
+    if ($('ncMilkBody') && !S.milkDirty) renderMilk();
+  }
+  // Atanmış (elle) ya da tahmin edilen cinsiyet: { g: 'K'|'E'|'', manual: bool }
+  function genderOf(a) {
+    var set = (S.gender && S.gender.set) || {}, v = a && set[a.id];
+    if (v === 'K' || v === 'E') return { g: v, manual: true };
+    return { g: genderGuess(a && a.full_name), manual: false };
+  }
+  function genderIcon(a) {
+    var x = genderOf(a);
+    var tip = x.g === 'K' ? 'Kadın' : x.g === 'E' ? 'Erkek' : 'Cinsiyet belirlenemedi — atamak için tıklayın';
+    if (x.g) tip += x.manual ? ' (sizin atamanız) — değiştirmek için tıklayın' : ' (isimden) — değiştirmek için tıklayın';
+    return '<button type="button" class="nc-gender ' + (x.g === 'K' ? 'k' : x.g === 'E' ? 'e' : 'u') + '" title="' + esc(tip) + '" data-a="' + esc(a.id) + '" onclick="NobetCloud.genderEdit(this.getAttribute(\'data-a\'))">' +
+      '<i class="fas ' + (x.g === 'K' ? 'fa-person-dress' : x.g === 'E' ? 'fa-person' : 'fa-question') + '"></i></button>';
+  }
+  function genderEdit(id) {
+    var a = findAs(id); if (!a) return;
+    if (!S.isAdmin) return openLogin(function () { genderEdit(id); });
+    var x = genderOf(a), guess = genderGuess(a.full_name);
+    ensureModal('ncGenderModal', '<div class="modal-content nc-modal-sm nc-gender-modal"><div class="modal-header"><h2><i class="fas fa-venus-mars" style="color:#7c3aed"></i> Cinsiyet</h2><span class="close-modal" onclick="NobetCloud.close(\'ncGenderModal\')">&times;</span></div><div id="ncGenderBody"></div></div>');
+    $('ncGenderModal').style.zIndex = 4100;
+    $('ncGenderBody').innerHTML = '<p style="margin:0 0 6px"><b>' + esc(a.full_name) + '</b></p>' +
+      '<p class="nc-hint" style="margin:0 0 10px">' + (guess ? 'Sistem isimden <b>' + (guess === 'K' ? 'Kadın' : 'Erkek') + '</b> olarak belirledi.' : 'Sistem bu isimden cinsiyeti belirleyemedi.') +
+      (x.manual ? ' Şu an sizin atamanız geçerli: <b>' + (x.g === 'K' ? 'Kadın' : 'Erkek') + '</b>.' : '') + '</p>' +
+      '<div class="nc-gender-pick">' +
+      '<button type="button" class="nc-gpick k' + (x.g === 'K' ? ' sel' : '') + '" onclick="NobetCloud.genderSet(\'' + a.id + '\',\'K\')"><i class="fas fa-person-dress"></i> Kadın</button>' +
+      '<button type="button" class="nc-gpick e' + (x.g === 'E' ? ' sel' : '') + '" onclick="NobetCloud.genderSet(\'' + a.id + '\',\'E\')"><i class="fas fa-person"></i> Erkek</button></div>' +
+      (x.manual ? '<button type="button" class="btn btn-ghost nc-ghost" style="margin-top:10px;width:100%" onclick="NobetCloud.genderSet(\'' + a.id + '\',\'\')"><i class="fas fa-undo"></i> Atamamı kaldır, isimden belirlensin</button>' : '');
+    show('ncGenderModal');
+  }
+  async function genderSet(id, g) {
+    var c = C.getClient(), row = S.gender && S.gender.row;
+    var set = JSON.parse(JSON.stringify((S.gender && S.gender.set) || {}));
+    if (g === 'K' || g === 'E') set[id] = g; else delete set[id];
+    var r = row ? await c.from('app_settings').update({ value: { set: set } }).eq('key', 'assistant_gender').eq('version', row.version).select()
+                : await c.from('app_settings').insert({ key: 'assistant_gender', value: { set: set } }).select();
+    if (r.error || !r.data || !r.data.length) { alertBox('Kaydedilemedi', r.error ? C.friendlyError(r.error) : 'Başka bir oturumda değişti; güncel hâli yüklendi, tekrar deneyin.'); return loadGender(); }
+    S.gender = { row: r.data[0], set: set };
+    NobetCloud.close('ncGenderModal'); toast('Cinsiyet kaydedildi', 'ok');
+    if (isPanelOpen() && S.tab === 'assistants') renderPanel();
+    if ($('ncMilkBody') && !S.milkDirty) renderMilk();
+  }
+  function genderUnknown() { return activeAssistants().filter(function (a) { return !genderOf(a).g; }); }
+
   // ------------------------------------------------------------------ Süt İzni (app_settings 'milk_leave', yalnızca yönetici)
   // { list: { asistanId: '13:30' | '15:30' | '' }, days: { asistanId: { 'YYYY-MM-DD': '13:30' | '15:30' } } }
   // list: her hafta içi gün geçerli saat (boş = yalnızca takvimde işaretli günler). days: takvimden güne özel saat (list'in önüne geçer).
@@ -2099,7 +2214,7 @@
     var out = {}, m = S.milk || {}, list = m.list || {}, days = m.days || {};
     if (ds && /^\d{4}-\d{2}-\d{2}$/.test(ds) && milkIsWeekend(ds)) return out; // hafta sonu süt izni yok
     ((S.defs && S.defs.assistants) || []).forEach(function (a) {
-      if (!a.is_active || list[a.id] === undefined) return;
+      if (!a.is_active || list[a.id] === undefined || genderOf(a).g === 'E') return;
       var t = (ds && days[a.id] && days[a.id][ds]) || list[a.id];
       if (MILK_TIMES.indexOf(t) >= 0) out[String(a.full_name || '').trim()] = t;
     });
@@ -2146,12 +2261,13 @@
   function renderMilk() {
     var box = $('ncMilkBody'); if (!box) return;
     if (!S.milkDraft) S.milkDraft = JSON.parse(JSON.stringify({ list: (S.milk && S.milk.list) || {}, days: (S.milk && S.milk.days) || {} }));
-    var d = S.milkDraft, act = activeAssistants();
+    var d = S.milkDraft, act = milkAssistants(), unk = genderUnknown();
     var n = act.filter(function (a) { return d.list[a.id] !== undefined; }).length;
     var h = '<p class="nc-hint"><i class="fas fa-info-circle"></i> Süt izninde olan asistanları seçin. Her gün aynı saatte çıkıyorsa <b>13:30</b> ya da <b>15:30</b> seçin; günlere göre değişiyorsa <b>Takvim</b>\'den gün gün işaretleyin (ikisi birlikte de olur: takvimdeki gün, varsayılan saatin önüne geçer). ' +
       'Süt iznindeki asistan bir özellikli birimde tek başına çalışıyorsa <b>6. Joker</b> sayfasında o saatten sonra birimin boş kaldığı kırmızı uyarıyla gösterilir; liste hazırlamanız engellenmez. ' +
       'Değişiklikler en altta <b>Onayla</b> deyince kaydedilir.</p>' +
-      '<h3 class="nc-h3">Asistanlar <span class="nc-count">' + n + ' seçili</span></h3><div class="nc-genlist nc-milk-list">' +
+      (unk.length ? '<p class="nc-hint" style="color:#b45309"><i class="fas fa-venus-mars"></i> Bu listede yalnızca kadın asistanlar var. Cinsiyeti belirlenemeyen ' + unk.length + ' kişi listede görünmüyor (' + unk.map(function (a) { return esc(a.full_name); }).join(', ') + '); Asistan Listesi\'nde adın solundaki ? simgesinden atayabilirsiniz.</p>' : '') +
+      '<h3 class="nc-h3">Kadın asistanlar <span class="nc-count">' + n + ' seçili</span></h3>' + (act.length ? '' : '<p class="nc-empty">Kadın asistan yok.</p>') + '<div class="nc-genlist nc-milk-list">' +
       act.map(function (a) {
         var on = d.list[a.id] !== undefined, t = d.list[a.id], dc = milkDayCount(a.id), open = S.milkCal && S.milkCal.id === a.id;
         return '<div class="nc-milk-row' + (on ? ' on' : '') + '"><label class="nc-milk-nm"><input type="checkbox" ' + (on ? 'checked' : '') + ' data-a="' + esc(a.id) + '" onchange="NobetCloud.milkPick(this.getAttribute(\'data-a\'),this.checked)"> ' + esc(a.full_name) + '</label>' +
@@ -2199,8 +2315,10 @@
     Object.keys(o || {}).sort().forEach(function (k) { var p = k.split('-'); by[o[k]].push(+p[2] + '.' + (+p[1])); });
     return MILK_TIMES.filter(function (t) { return by[t].length; }).map(function (t) { return t + ': ' + by[t].join(', '); }).join('; ');
   }
+  // Süt İzni yalnızca kadın asistanlar için (elle atanmış ya da isimden belirlenmiş)
+  function milkAssistants() { return activeAssistants().filter(function (a) { return genderOf(a).g === 'K'; }); }
   function milkSave() {
-    var d = S.milkDraft || { list: {}, days: {} }, act = activeAssistants();
+    var d = S.milkDraft || { list: {}, days: {} }, act = milkAssistants();
     var sel = act.filter(function (a) { return d.list[a.id] !== undefined; });
     var none = sel.filter(function (a) { return !d.list[a.id] && !milkDayCount(a.id); });
     if (none.length) { alertBox('Saat seçin', 'Şu asistanlar için çıkış saati (13:30 ya da 15:30) seçilmedi, takvimde de gün işaretlenmedi: ' + none.map(function (a) { return a.full_name; }).join(', ') + '.'); return; }
@@ -3082,6 +3200,10 @@
       h += '<div class="nc-subbox">' +
         '<div class="nc-toolbar"><input class="nc-input" id="ncNewAsName" placeholder="Ad Soyad yazıp Ekle\'ye basın" onkeydown="if(event.key===\'Enter\')NobetCloud.addAssistant()">' +
         '<button class="btn btn-success" onclick="NobetCloud.addAssistant()"><i class="fas fa-plus"></i> Ekle</button></div>';
+      var gu = genderUnknown();
+      if (gu.length) h += '<div class="nc-gender-warn"><i class="fas fa-venus-mars"></i> Sistem şu asistanların cinsiyetini isimden belirleyemedi; adın solundaki gri <b>?</b> simgesine tıklayıp atayın: ' +
+        gu.map(function (a) { return '<a href="#" data-a="' + esc(a.id) + '" onclick="NobetCloud.genderEdit(this.getAttribute(\'data-a\'));return false;">' + esc(a.full_name) + '</a>'; }).join(', ') + '</div>';
+      h += '<p class="nc-hint"><i class="fas fa-venus-mars"></i> Adın solundaki simge: <span style="color:#db2777;font-weight:700">pembe</span> kadın, <span style="color:#2563eb;font-weight:700">mavi</span> erkek. Sistem isimden belirler; değiştirmek için simgeye tıklayın.</p>';
       h += '<p class="nc-hint"><i class="fas fa-arrows-alt-v"></i> Aktif asistanların sırasını satırı tutup sürükleyerek veya oklarla değiştirin. Bu sıra "Asistan Seç" ekranında kullanılır. Pasif asistanlar listenin sonunda belirtilir.</p>' +
         '<div class="nc-list" data-dnd="assistants">' + act.map(function (a, i) { return assistantRow(a, i, act.length); }).join('') + '</div>' +
         (pas.length ? '<div class="nc-list" style="margin-top:6px">' + pas.map(function (a) { return assistantRow(a, -1, 0); }).join('') + '</div>' : '') +
@@ -3095,7 +3217,7 @@
       (act ? '<span class="nc-handle" title="Sürükle"><i class="fas fa-grip-vertical"></i></span>' +
         '<span class="nc-arrows"><button title="Yukarı" ' + (i === 0 ? 'disabled' : '') + ' onclick="NobetCloud.move(\'assistants\',\'' + a.id + '\',-1)"><i class="fas fa-chevron-up"></i></button>' +
         '<button title="Aşağı" ' + (i === n - 1 ? 'disabled' : '') + ' onclick="NobetCloud.move(\'assistants\',\'' + a.id + '\',1)"><i class="fas fa-chevron-down"></i></button></span>' : '') +
-      '<span class="nc-name">' + esc(a.full_name) + (a.username ? '<small>@' + esc(a.username) + '</small>' : '') + '</span>' + accountBadge(a) +
+      genderIcon(a) + '<span class="nc-name">' + esc(a.full_name) + (a.username ? '<small>@' + esc(a.username) + '</small>' : '') + '</span>' + accountBadge(a) +
       '<span class="nc-actions">' +
       '<button title="Düzenle" onclick="NobetCloud.editAssistant(\'' + a.id + '\')"><i class="fas fa-pen"></i></button>' +
       (act ? '<button title="Şifre sıfırlama / aktivasyon kodu" onclick="NobetCloud.codeFor(\'' + a.id + '\')"><i class="fas fa-key"></i></button>' : '') +
@@ -3156,6 +3278,12 @@
     if (r.error) { alertBox('Eklenemedi', C.friendlyError(r.error)); return; }
     inp.value = ''; toast(name + ' eklendi', 'ok'); await fetchDefinitions();
     setTimeout(function () { var i = $('ncNewAsName'); if (i) i.focus(); }, 30);
+    // Cinsiyet isimden belirlenemediyse yöneticiye bırakılır
+    if (!genderGuess(name)) {
+      var na = (S.defs.assistants || []).filter(function (a) { return a.full_name === name; }).pop();
+      if (na) C.dialog({ title: 'Cinsiyet belirlenemedi', message: name + ' için sistem isimden cinsiyet belirleyemedi. Şimdi atamak ister misiniz? (Sonra da listede adın solundaki gri ? simgesinden atayabilirsiniz.)', okText: 'Şimdi ata', cancelText: 'Sonra' })
+        .then(function (ok) { if (ok) genderEdit(na.id); });
+    }
   }
 
   function findAs(id) { return (S.defs.assistants || []).find(function (a) { return a.id === id; }); }
@@ -4648,6 +4776,9 @@
       '.nc-oj-table td{border-top:1px solid #f1f5f9;padding:2px}.nc-oj-table input,.nc-oj-table textarea{width:100%;min-width:84px;box-sizing:border-box;border:1px solid #e2e8f0;border-radius:6px;padding:4px 5px;font:inherit;text-align:center;background:#fff}.nc-oj-table textarea{resize:vertical;font-weight:600}',
       '.nc-milk-modal{width:640px!important;max-width:96%!important}.nc-milk-list{max-height:55vh}.nc-milk-row{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid #f1f5f9;flex-wrap:wrap}.nc-milk-row.on{background:#fdf2f8}',
       '.nc-milk-nm{flex:1;display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer;min-width:160px}.nc-milk-nm input{width:18px;height:18px;margin:0}.nc-milk-times{display:flex;gap:6px}',
+      '.nc-gender{border:0;background:transparent;width:26px;height:26px;border-radius:50%;cursor:pointer;font-size:1.05rem;flex:none;display:inline-flex;align-items:center;justify-content:center;margin-right:2px}.nc-gender.k{color:#db2777;background:#fdf2f8}.nc-gender.e{color:#2563eb;background:#eff6ff}.nc-gender.u{color:#94a3b8;background:#f1f5f9;font-size:.85rem}',
+      '.nc-gender-warn{background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:8px;padding:8px 10px;margin:6px 0;font-size:.88rem}.nc-gender-warn a{color:#92400e;font-weight:700}.nc-gender-pick{display:flex;gap:8px}.nc-gpick{flex:1;border:2px solid #e2e8f0;background:#fff;border-radius:10px;padding:12px;font-weight:700;font-size:1rem;cursor:pointer}',
+      '.nc-gpick.k{color:#db2777}.nc-gpick.e{color:#2563eb}.nc-gpick.k.sel{background:#db2777;border-color:#db2777;color:#fff}.nc-gpick.e.sel{background:#2563eb;border-color:#2563eb;color:#fff}',
       '.nc-milk-modal{width:640px!important}.nc-milk-cal{flex-basis:100%;background:#fff;border:1px solid #fbcfe8;border-radius:10px;padding:10px;margin-top:4px}.nc-milk-calbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}.nc-milk-calbar b{min-width:110px;text-align:center}',
       '.nc-milk-nav{border:1px solid #cbd5e1;background:#fff;border-radius:8px;width:30px;height:30px;cursor:pointer}.nc-milk-brush{margin-left:auto;display:flex;gap:5px;align-items:center;font-size:.85rem;color:#475569}.nc-milk-b{border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:4px 9px;font-weight:600;cursor:pointer;font-size:.82rem}',
       '.nc-milk-b.sel{background:#db2777;border-color:#db2777;color:#fff}.nc-milk-b.del.sel{background:#475569;border-color:#475569}.nc-milk-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}.nc-milk-dow{text-align:center;font-size:.75rem;font-weight:700;color:#64748b}.nc-milk-dow.we{color:#cbd5e1}',
@@ -4773,6 +4904,7 @@
     _setMsgRows: function (rows) { S.msg.rows = rows; },
     _previewImport: function (rows, opts) { var old = S.msg.rows; S.msg.rows = rows; try { return planCalendarImport(false, opts); } finally { S.msg.rows = old; } },
     openPlaceCounter: openPlaceCounter, pcExport: pcExport, pcMoveCol: pcMoveCol, pcDraft: pcDraftSave, pcAddExtra: pcAddExtra, pcDelExtra: pcDelExtra, pcHideA: pcHideA,
+    genderEdit: genderEdit, genderSet: genderSet,
     openMilk: openMilk, milkPick: milkPick, milkTime: milkTime, milkSave: milkSave, milkCal: milkCal, milkMonth: milkMonth, milkBrush: milkBrush, milkDay: milkDay,
     openOldJoker: openOldJoker, ojFile: ojFile, ojSet: ojSet, ojRow: ojRow, ojExport: ojExport,
     pcExtraDraft: function (t) { S.pcExtraDraft = t; }, pcStart: pcSetStart, pcRenameCol: pcRenameCol, pcSet: pcSet, pcBlur: pcBlur, pcHide: pcHide, pcGroup: pcGroup, pcUngroup: pcUngroup,
