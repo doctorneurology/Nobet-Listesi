@@ -377,6 +377,7 @@
       pulse();
       ensureMirroredWork();
       seedDutyTargets();
+      loadMilk();
       return true;
     } catch (e) {
       console.warn('Tanımlar alınamadı:', e);
@@ -404,6 +405,9 @@
       var cur = currentRules(); if (hasData && cur && cur.duty_places.length) writeRules(cur);
       return;
     }
+    // Bu ekranda yapılmış ama henüz buluta yazılmamış değişiklik (ör. "Joker Ekle") varsa buluttaki eski hâl onu geri almaz;
+    // önce yereldeki yazılır, sonra herkes aynı hâli görür.
+    if (S._rulesPending) return;
     S.lastRules = d.app_rules;           // uygulamadan geri yazmayı (döngüyü) önler
     S._applyingRules = true;
     try { window.__nobetApplyRules(d.app_rules); } finally { S._applyingRules = false; }
@@ -415,6 +419,7 @@
                 : await c.from('app_settings').insert({ key: 'app_rules', value: rules }).select();
     if (r.error || !r.data || !r.data.length) {
       if (r.error && !/duplicate|23505/i.test(String(r.error.code) + r.error.message)) console.warn('Nöbet ayarları kaydedilemedi:', r.error);
+      S._rulesPending = false;
       await fetchDefinitions(); // çakışma: güncel hâli al
       return false;
     }
@@ -425,11 +430,13 @@
   // Uygulama ekranından (Nöbet Yerleri penceresi / Joker kutucukları) yapılan değişiklik saveData ile yakalanır
   function pushRulesSoon() {
     if (S._applyingRules) return;
+    var cur0 = currentRules();
+    if (S.isAdmin && cur0 && cur0.duty_places.length && S.defs && !sameRules(cur0, S.lastRules)) S._rulesPending = true;
     clearTimeout(S._rulesTimer);
     S._rulesTimer = setTimeout(function () {
       var cur = currentRules();
-      if (!cur || !cur.duty_places.length || !S.defs || sameRules(cur, S.lastRules)) return;
-      writeRules(cur).then(function () { if (isPanelOpen() && S.tab === 'rules') renderPanel(); });
+      if (!cur || !cur.duty_places.length || !S.defs || sameRules(cur, S.lastRules)) { S._rulesPending = false; return; }
+      writeRules(cur).then(function () { S._rulesPending = false; if (isPanelOpen() && S.tab === 'rules') renderPanel(); });
     }, 700);
   }
   // ================================================================== Program verisinin bilgisayarlar arası eşitlenmesi
@@ -1628,9 +1635,9 @@
     ['staff_announce', true, 'Duyuru gönderildiğinde', 'Duyurular düğmesiyle yazdığınız duyuru seçilen asistanlara bildirim olarak gider. Kapalıyken duyuru gönderilemez.', 'staff'],
     ['staff_son_dakika', true, 'Son Dakika İzni görevlendirmesi', 'Son Dakika İzni ekranındaki "Kullanıcılara Bildirim Gönder" düğmesiyle görevlendirilen asistana gider. Kapalıyken gönderilemez.', 'staff'],
     ['staff_own_code', true, 'Şifre kodu: "Kod İste" ile otomatik kod', 'Asistan "Kod İste" deyince kod kendi kayıtlı cihazına otomatik gider. Kapalıyken talep size düşer, kodu siz üretirsiniz.', 'staff'],
-    ['staff_request_code', true, 'Şifre kodu: sizin ürettiğiniz kod', 'Kod Talepleri\'nden ürettiğiniz kod talebi oluşturan cihaza bildirim olarak gider. Kapalıyken kod yalnızca size gösterilir, kişiye kendiniz iletirsiniz.', 'staff'],
-    ['staff_test', true, 'Bildirimleri açınca gelen deneme bildirimi', 'Asistan personel sayfasında bildirimleri açtığında kendi cihazına gelen "Bildirimler açık" bildirimi.', 'staff']
+    ['staff_request_code', true, 'Şifre kodu: sizin ürettiğiniz kod', 'Kod Talepleri\'nden ürettiğiniz kod talebi oluşturan cihaza bildirim olarak gider. Kapalıyken kod yalnızca size gösterilir, kişiye kendiniz iletirsiniz.', 'staff']
   ];
+  // Kullanıcı kararı 2026-12-30: asistanlara test bildirimi yalnızca yöneticinin "Test bildirimi gönder" düğmesiyle (onaylı) gider.
   // Kullanıcıya giden bir bildirim türü açık mı? Her seferinde güncel ayar okunur (başka cihazda değişmiş olabilir).
   async function staffNotifyOn(key) {
     var def = NOTIFY_OPTS.filter(function (x) { return x[0] === key; })[0];
@@ -1710,7 +1717,32 @@
       return '<label class="nc-switch-row"><span><b>' + esc(x[2]) + '</b><br><small>' + esc(x[3]) + '</small></span>' +
         '<input type="checkbox" class="nc-switch" ' + (v[x[0]] ? 'checked' : '') + dis + ' onchange="NobetCloud.notifySet(\'' + x[0] + '\',this.checked)"></label>';
     }).join('');
+    if (g === 'staff') h += '<div class="nc-subbox nc-ntest"><b><i class="fas fa-paper-plane"></i> Test bildirimi</b>' +
+      '<p class="nc-hint" style="margin:4px 0 8px">Bildirimleri açmak ya da ayar değiştirmek kimseye test bildirimi göndermez. Test bildirimi yalnızca bu düğmeyle, onayınızdan sonra gider.</p>' +
+      '<div class="nc-toolbar" style="margin:0"><select class="nc-input" id="ncNTestWho"><option value="">Bildirimi açık bütün asistanlar</option>' +
+      activeAssistants().map(function (a) { return '<option value="' + esc(a.id) + '">' + esc(a.full_name) + '</option>'; }).join('') + '</select>' +
+      '<button type="button" class="btn btn-warning" id="ncNTestBtn"' + dis + ' onclick="NobetCloud.notifyStaffTest()"><i class="fas fa-paper-plane"></i> Test bildirimi gönder</button></div></div>';
     box.innerHTML = h;
+  }
+  function notifyStaffTest() {
+    var sel = $('ncNTestWho'), id = sel ? sel.value : '', a = id ? findAs(id) : null;
+    var who = a ? a.full_name + ' adlı asistanın' : 'bildirimleri açık bütün asistanların';
+    confirmBox('Test bildirimi gönderilsin mi?', who + ' cihazlarına "Bildirimler açık" test bildirimi gönderilecek. Onaylıyor musunuz?', async function () {
+      var btn = $('ncNTestBtn'); if (btn) btn.disabled = true;
+      try {
+        // Eski "deneme bildirimi" anahtarı kapalı kaldıysa test bildirimi engellenmesin diye kaldırılır (kimseye bildirim göndermez)
+        var raw = (S.notifySet && S.notifySet.value) || {};
+        if (raw.staff_test === false && S.notifySet.row) {
+          var nv = JSON.parse(JSON.stringify(raw)); delete nv.staff_test;
+          var u = await C.getClient().from('app_settings').update({ value: nv }).eq('key', 'admin_notify').eq('version', S.notifySet.row.version).select();
+          if (!u.error && u.data && u.data.length) S.notifySet = { row: u.data[0], value: u.data[0].value };
+        }
+        var r = await C.getClient().rpc('admin_push_test_staff', { p_assistant: id || null });
+        if (r.error) throw r.error;
+        alertBox('Test bildirimi', r.data ? r.data + ' cihaza test bildirimi gönderildi.' : 'Bildirimi açık cihaz bulunamadı; kimseye gönderilmedi.');
+      } catch (e) { alertBox('Gönderilemedi', C.friendlyError(e)); }
+      finally { if (btn) btn.disabled = false; }
+    });
   }
   function notifyView(g) { S.notifyView = g || null; renderNotifySettings(); }
   function notifySet(k, on) { if (S.notifySaving) return; var v = notifyValue(); v[k] = !!on; saveNotifySettings(v); }
@@ -1718,6 +1750,394 @@
     if (S.notifySaving) return;
     var v = notifyValue(); notifyOptsOf(g).forEach(function (x) { v[x[0]] = !!on; });
     saveNotifySettings(v);
+  }
+
+  // ------------------------------------------------------------------ Eski Joker Listesi (6. Joker → "Eski Joker Listesini Yükle")
+  // Uygulamanın ürettiği Joker PNG / PDF / Word dosyası okunur, tablo ve not düzeltilip yeniden çıktı alınır.
+  // Bu sürümden sonra üretilen joker çıktılarına listenin kendisi gizli veri olarak eklenir (birebir geri okunur):
+  // PDF → belge bilgisi (Subject), PNG → tEXt bilgisi, Word → HTML açıklaması. Eski dosyalarda PDF/Word metinden,
+  // PNG görüntüden (OCR, tesseract.js) okunur; bu durumda kullanıcıdan kontrol etmesi istenir.
+  // Program verisine (6. Joker sayfasındaki liste) dokunulmaz.
+  var OJ_TAG = 'NOBET-JOKER:', OJ_PNG_KEY = 'NobetJoker';
+  function ojEnc(m) { return btoa(unescape(encodeURIComponent(JSON.stringify(m)))); }
+  function ojDec(t) {
+    try {
+      t = String(t || ''); var i = t.indexOf(OJ_TAG); if (i < 0) return null;
+      var m = JSON.parse(decodeURIComponent(escape(atob(t.slice(i + OJ_TAG.length).replace(/[^A-Za-z0-9+/=]/g, '')))));
+      return m && m.kind === 'joker' && Array.isArray(m.head) && Array.isArray(m.rows) ? ojNorm(m) : null;
+    } catch (e) { return null; }
+  }
+  function ojNorm(m) {
+    var head = (m.head || []).map(function (x) { return String(x == null ? '' : x); }), n = head.length;
+    var rows = (m.rows || []).map(function (r) { var a = (r || []).slice(0, n).map(function (x) { return String(x == null ? '' : x); }); while (a.length < n) a.push(''); return a; });
+    return { v: 1, kind: 'joker', title: String(m.title || ''), head: head, rows: rows, note: String(m.note || '') };
+  }
+  function ojText(c) { if (c == null) return ''; if (typeof c === 'string' || typeof c === 'number') return String(c); if (Array.isArray(c)) return c.map(ojText).join(''); return ojText(c.text); }
+  function ojModelFromDD(dd) {
+    var content = (dd && dd.content) || [], tbl = content.filter(function (x) { return x && x.table; })[0]; if (!tbl) return null;
+    var title = ''; content.forEach(function (x) { var t = x && typeof x.text === 'string' ? x.text.trim() : ''; if (!title && /^\S+ \d{4}$/.test(t)) title = t; });
+    var note = ''; try { if (typeof window.getExportNote === 'function') note = window.getExportNote('joker') || ''; } catch (e) {}
+    var b = tbl.table.body || [];
+    return ojNorm({ kind: 'joker', title: title, head: (b[0] || []).map(ojText), rows: b.slice(1).map(function (r) { return r.map(ojText); }), note: note });
+  }
+  // PNG tEXt bilgisi
+  var OJ_CRC = null;
+  function ojCrc(bytes) {
+    if (!OJ_CRC) { OJ_CRC = []; for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; OJ_CRC[n] = c >>> 0; } }
+    var crc = 0xFFFFFFFF; for (var i = 0; i < bytes.length; i++) crc = OJ_CRC[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8); return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+  function ojPngChunks(u8) {
+    var out = [], p = 8, dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    while (p + 8 <= u8.length) { var len = dv.getUint32(p), type = String.fromCharCode(u8[p + 4], u8[p + 5], u8[p + 6], u8[p + 7]); out.push({ type: type, at: p, len: len }); p += 12 + len; if (type === 'IEND') break; }
+    return out;
+  }
+  function ojPngRead(u8) {
+    var r = null;
+    ojPngChunks(u8).forEach(function (c) {
+      if (r || c.type !== 'tEXt') return;
+      var d = u8.subarray(c.at + 8, c.at + 8 + c.len), s = ''; for (var i = 0; i < d.length; i++) s += String.fromCharCode(d[i]);
+      if (s.indexOf(OJ_PNG_KEY + '\0') === 0) r = ojDec(s.slice(OJ_PNG_KEY.length + 1));
+    });
+    return r;
+  }
+  function ojPngWrite(u8, m) {
+    var iend = ojPngChunks(u8).filter(function (c) { return c.type === 'IEND'; })[0]; if (!iend) return u8;
+    var txt = OJ_PNG_KEY + '\0' + OJ_TAG + ojEnc(m), data = new Uint8Array(txt.length);
+    for (var i = 0; i < txt.length; i++) data[i] = txt.charCodeAt(i) & 0xFF;
+    var ch = new Uint8Array(12 + data.length), dv = new DataView(ch.buffer);
+    dv.setUint32(0, data.length); ch.set([116, 69, 88, 116], 4); ch.set(data, 8);
+    dv.setUint32(8 + data.length, ojCrc(ch.subarray(4, 8 + data.length)));
+    var out = new Uint8Array(u8.length + ch.length);
+    out.set(u8.subarray(0, iend.at), 0); out.set(ch, iend.at); out.set(u8.subarray(iend.at), iend.at + ch.length);
+    return out;
+  }
+  async function ojEmbed(blob, name, m) {
+    if (/\.png$/i.test(name)) { var u8 = new Uint8Array(await blob.arrayBuffer()); if (ojPngRead(u8)) return blob; return new Blob([ojPngWrite(u8, m)], { type: 'image/png' }); }
+    var t = await blob.text(); if (t.indexOf(OJ_TAG) >= 0) return blob;
+    var tag = '<!--' + OJ_TAG + ojEnc(m) + '-->';
+    return new Blob([/<\/body>/i.test(t) ? t.replace(/<\/body>/i, tag + '</body>') : t + tag], { type: blob.type || 'application/msword' });
+  }
+  // Programın joker çıktılarına gizli veri eklenir (görünüşleri değişmez)
+  function hookJokerExports() {
+    if (typeof window.getJokerPdfDocDefinition === 'function' && !window.getJokerPdfDocDefinition.__oj) {
+      var o = window.getJokerPdfDocDefinition;
+      var w = function () {
+        var dd = o.apply(this, arguments);
+        try { var m = ojModelFromDD(dd); if (m) { S.ojLast = m; dd.info = Object.assign({}, dd.info || {}, { title: 'Joker Çalışma Listesi', subject: OJ_TAG + ojEnc(m) }); } } catch (e) {}
+        return dd;
+      };
+      w.__oj = true; window.getJokerPdfDocDefinition = w;
+    }
+    if (typeof window.nbSaveFile === 'function' && !window.nbSaveFile.__oj) {
+      var f = window.nbSaveFile;
+      var g = function (blob, name, type) {
+        var self = this, args = arguments, m = null;
+        if (/^joker_listesi(_duzeltilmis)?\.(png|doc)$/.test(String(name))) {
+          try { m = /_duzeltilmis/.test(name) ? S.ojOut : /\.png$/.test(name) ? S.ojLast : ojModelFromDD(window.getJokerPdfDocDefinition()); } catch (e) { m = null; }
+        }
+        if (!m) return f.apply(self, args);
+        ojEmbed(blob, name, m).then(function (b) { f.call(self, b, name, type); }, function () { f.apply(self, args); });
+      };
+      g.__oj = true; window.nbSaveFile = g;
+    }
+  }
+  function ojLoadScript(src, test) {
+    return new Promise(function (res, rej) {
+      if (test()) return res();
+      var s = document.createElement('script'); s.src = src; s.onload = function () { test() ? res() : rej(new Error('Kitaplık yüklenemedi')); }; s.onerror = function () { rej(new Error('Kitaplık yüklenemedi (internet bağlantısını kontrol edin).')); };
+      document.head.appendChild(s);
+    });
+  }
+  async function ojPdfjs() {
+    await ojLoadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js', function () { return typeof window.pdfjsLib !== 'undefined'; });
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    return window.pdfjsLib;
+  }
+  // Konumlu metin parçalarından (PDF metni ya da OCR sözcükleri) joker tablosu çıkarılır
+  var OJ_DATE = /^\d{1,2}\.\d{1,2}\.\d{4}$/;
+  function ojFromItems(items) {
+    items = items.filter(function (t) { return t.s && t.s.trim(); }).map(function (t) { return { s: t.s.trim(), x: t.x, y: t.y, w: Math.max(1, t.w), h: Math.max(1, t.h) }; });
+    if (!items.length) return null;
+    var hs = items.map(function (t) { return t.h; }).sort(function (a, b) { return a - b; }), H = hs[Math.floor(hs.length / 2)] || 10, tol = H * 0.55;
+    // aynı satırdaki bitişik parçalar birleştirilir (OCR sözcükleri, bölünmüş PDF metni)
+    items.sort(function (a, b) { return a.y - b.y || a.x - b.x; });
+    var lines = [];
+    items.forEach(function (t) {
+      var L = null, bd = tol; lines.forEach(function (l) { var d = Math.abs(l.y - t.y); if (d < bd) { bd = d; L = l; } });
+      if (!L) { L = { y: t.y, it: [] }; lines.push(L); }
+      L.it.push(t); L.y = L.it.reduce(function (a, x) { return a + x.y; }, 0) / L.it.length;
+    });
+    var ph = [];
+    lines.forEach(function (L) {
+      L.it.sort(function (a, b) { return a.x - b.x; });
+      var cur = null;
+      L.it.forEach(function (t) {
+        if (cur && t.x - (cur.x + cur.w) < H * 0.6 && !OJ_DATE.test(t.s) && !OJ_DATE.test(cur.s)) { cur.s += ' ' + t.s; cur.w = t.x + t.w - cur.x; }
+        else { cur = { s: t.s, x: t.x, y: L.y, w: t.w, h: t.h }; ph.push(cur); }
+      });
+    });
+    var dates = ph.filter(function (t) { return OJ_DATE.test(t.s); }).sort(function (a, b) { return a.y - b.y; });
+    var tarih = ph.filter(function (t) { return /^tarih$/i.test(t.s); })[0];
+    if (!dates.length || !tarih) return null;
+    // başlık hücreleri "Tarih" ile ilk tarih arasında; dikey ortalanmış hücreler için "Tarih"in biraz üstü de alınır (ana başlık hariç)
+    var y0 = tarih.y - H * 2.5, y1 = dates[0].y - tol;
+    var hdr = ph.filter(function (t) { return t.y >= y0 && t.y < y1 && !/ÇALIŞMA L[İI]STES[İI]|Anabilim|^\S+ \d{4}$/i.test(t.s); });
+    // başlık parçaları yatay olarak çakışanlar aynı sütunda
+    var cols = [];
+    hdr.sort(function (a, b) { return a.x - b.x; }).forEach(function (t) {
+      var c = cols.filter(function (c) { return t.x < c.x1 + H * 0.3 && t.x + t.w > c.x0 - H * 0.3; })[0];
+      if (!c) { c = { x0: t.x, x1: t.x + t.w, it: [] }; cols.push(c); }
+      c.x0 = Math.min(c.x0, t.x); c.x1 = Math.max(c.x1, t.x + t.w); c.it.push(t);
+    });
+    cols.sort(function (a, b) { return a.x0 - b.x0; });
+    var ti = cols.findIndex(function (c) { return c.it.indexOf(tarih) >= 0; }); if (ti > 0) cols = cols.slice(ti);
+    cols.forEach(function (c) { c.cx = (c.x0 + c.x1) / 2; });
+    var head = cols.map(function (c) { return c.it.sort(function (a, b) { return a.y - b.y || a.x - b.x; }).map(function (t) { return t.s; }).join('\n'); });
+    var near = function (t) { var cx = t.x + t.w / 2, bi = 0, bd = Infinity; cols.forEach(function (c, i) { var d = Math.abs(c.cx - cx); if (d < bd) { bd = d; bi = i; } }); return bi; };
+    // Her satır kendi tarihinden bir sonrakine kadar uzanır (hücreye sığmayıp alt satıra kayan yazılar da alınır)
+    var lastY = dates[dates.length - 1].y;
+    var rows = dates.map(function (d, k) {
+      var r = head.map(function () { return ''; }); r[0] = d.s;
+      var top = d.y - tol, bot = k + 1 < dates.length ? dates[k + 1].y - tol : lastY + H * 1.8;
+      ph.forEach(function (t) { if (t === d || t.y < top || t.y >= bot || OJ_DATE.test(t.s)) return; var i = near(t); if (i > 0) r[i] = r[i] ? r[i] + ' ' + t.s : t.s; });
+      return r;
+    });
+    // "Serviste Aktif Çalışan Asistan Sayısı" sütununda yalnızca sayı kalır (görüntüden okumada karışan işaretler atılır)
+    head.forEach(function (t, i) { if (/serviste\s+aktif/i.test(t)) rows.forEach(function (r) { r[i] = (String(r[i]).match(/\d+/) || [''])[0]; }); });
+    var titleIt = ph.filter(function (t) { return t.y < tarih.y - tol && /^\S+ \d{4}$/.test(t.s); })[0];
+    var after = lines.filter(function (l) { return l.y >= lastY + H * 1.8; }).sort(function (a, b) { return a.y - b.y; }).map(function (l) { return l.it.map(function (t) { return t.s; }).join(' '); });
+    var ni = after.findIndex(function (s) { return /^not\s*:/i.test(s); });
+    var note = ni >= 0 ? after.slice(ni).join(' ').replace(/^not\s*:\s*/i, '') : '';
+    return ojNorm({ kind: 'joker', title: titleIt ? titleIt.s : ojTitleFromDate(dates[0].s), head: head, rows: rows, note: note });
+  }
+  var OJ_AYLAR = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
+  function ojTitleFromDate(d) { var m = /^\d{1,2}\.(\d{1,2})\.(\d{4})$/.exec(d || ''); return m ? (OJ_AYLAR[+m[1] - 1] || '') + ' ' + m[2] : ''; }
+  async function ojReadPdf(buf) {
+    var lib = await ojPdfjs(), pdf = await lib.getDocument({ data: new Uint8Array(buf) }).promise;
+    try { var meta = await pdf.getMetadata(); var m = ojDec(meta && meta.info && meta.info.Subject); if (m) return { m: m, how: 'data' }; } catch (e) {}
+    var items = [], off = 0;
+    for (var p = 1; p <= pdf.numPages; p++) {
+      var page = await pdf.getPage(p), vh = page.view[3] - page.view[1], tc = await page.getTextContent();
+      tc.items.forEach(function (it) { var tr = it.transform, h = Math.hypot(tr[2], tr[3]) || it.height || 10; items.push({ s: it.str, x: tr[4], y: off + vh - tr[5], w: it.width, h: h }); });
+      off += vh + 50;
+    }
+    var m2 = ojFromItems(items); return m2 ? { m: m2, how: 'text' } : null;
+  }
+  async function ojReadWord(text) {
+    var m = ojDec((/<!--\s*(NOBET-JOKER:[^-]+)-->/.exec(text) || [])[1]); if (m) return { m: m, how: 'data' };
+    var doc = new DOMParser().parseFromString(text, 'text/html'), tb = doc.querySelector('table'); if (!tb) return null;
+    var trs = [].slice.call(tb.querySelectorAll('tr')); if (trs.length < 2) return null;
+    var cell = function (td) { return String(td.textContent || '').replace(/\r/g, '').split('\n').map(function (x) { return x.trim(); }).filter(Boolean).join('\n'); };
+    var head = [].slice.call(trs[0].children).map(cell);
+    var rows = trs.slice(1).map(function (tr) { return [].slice.call(tr.children).map(cell); }).filter(function (r) { return OJ_DATE.test(r[0] || ''); });
+    if (!rows.length) return null;
+    var nt = doc.querySelector('.joker-note'), note = nt ? String(nt.textContent || '').replace(/^not\s*:\s*/i, '').trim() : '';
+    return { m: ojNorm({ kind: 'joker', title: ojTitleFromDate(rows[0][0]), head: head, rows: rows, note: note }), how: 'text' };
+  }
+  async function ojReadPng(file) {
+    var u8 = new Uint8Array(await file.arrayBuffer());
+    var m = ojPngRead(u8); if (m) return { m: m, how: 'data' };
+    ojStatus('<i class="fas fa-spinner fa-spin"></i> Bu PNG eski sürümde üretilmiş; görüntüden okunuyor (ilk seferde dil verisi indirilir, biraz sürebilir)…');
+    await ojLoadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js', function () { return typeof window.Tesseract !== 'undefined'; });
+    var worker = await window.Tesseract.createWorker('tur');
+    try {
+      var res = await worker.recognize(file), words = (res && res.data && res.data.words) || [];
+      var items = words.map(function (wd) { var b = wd.bbox; return { s: wd.text, x: b.x0, y: (b.y0 + b.y1) / 2, w: b.x1 - b.x0, h: b.y1 - b.y0 }; });
+      var m2 = ojFromItems(items); return m2 ? { m: m2, how: 'ocr' } : null;
+    } finally { try { await worker.terminate(); } catch (e) {} }
+  }
+  function ojStatus(h) { var el = $('ncOjStatus'); if (el) el.innerHTML = h; }
+  function openOldJoker() {
+    ensureModal('ncOjModal', '<div class="modal-content nc-oj-modal">' +
+      '<div class="modal-header"><h2><i class="fas fa-file-upload" style="color:#7c3aed"></i> Eski Joker Listesini Yükle</h2><span class="close-modal" onclick="NobetCloud.close(\'ncOjModal\')">&times;</span></div>' +
+      '<div id="ncOjBody"></div></div>');
+    $('ncOjModal').style.zIndex = 4000;
+    show('ncOjModal');
+    renderOldJoker();
+  }
+  function ojOptions() {
+    var o = ['Servis', 'İzinli', 'Nöbet Ertesi', '-'];
+    var add = function (u) { u = String(u || '').trim(); if (u && o.indexOf(u) < 0) o.push(u); };
+    try { (window.specialUnits || []).forEach(function (u) { add(/^Yoğun Bakım [12]$/.test(u) ? 'Yoğun Bakım' : u); }); } catch (e) {}
+    try { (typeof specialUnits !== 'undefined' ? specialUnits : []).forEach(function (u) { add(/^Yoğun Bakım [12]$/.test(u) ? 'Yoğun Bakım' : u); }); } catch (e) {}
+    try { (typeof workplaceUnits !== 'undefined' ? workplaceUnits : []).forEach(add); } catch (e) {}
+    return o;
+  }
+  function renderOldJoker() {
+    var box = $('ncOjBody'); if (!box) return;
+    var m = S.oj;
+    var h = '<p class="nc-hint"><i class="fas fa-info-circle"></i> Uygulamanın ürettiği <b>Joker PNG</b>, <b>Joker PDF</b> ya da <b>Joker Word</b> dosyasını seçin. Liste ve varsa not yüklenir; ' +
+      'kutulara yazarak düzeltip yeniden PNG, PDF ya da Word olarak alabilirsiniz. Programdaki güncel joker listesi değişmez.</p>' +
+      '<div class="nc-toolbar"><label class="btn btn-primary" style="cursor:pointer"><i class="fas fa-folder-open"></i> Dosya seç (PNG, PDF, Word)' +
+      '<input type="file" accept=".png,.pdf,.doc,.docx,.htm,.html,image/png,application/pdf,application/msword" style="display:none" onchange="NobetCloud.ojFile(this)"></label></div>' +
+      '<div id="ncOjStatus" class="nc-oj-status">' + (S.ojHow ? ojHowText(S.ojHow) : '') + '</div>';
+    if (!m) { box.innerHTML = h; return; }
+    var opts = ojOptions();
+    h += '<datalist id="ncOjOpts">' + opts.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>' +
+      '<label class="nc-label">Başlık (ay ve yıl)</label><input class="nc-input" maxlength="40" value="' + esc(m.title) + '" oninput="NobetCloud.ojSet(\'title\',-1,-1,this.value)">' +
+      '<div class="nc-oj-wrap"><table class="nc-oj-table"><thead><tr>' + m.head.map(function (t, c) {
+        return '<th><textarea rows="2" oninput="NobetCloud.ojSet(\'head\',-1,' + c + ',this.value)">' + esc(t) + '</textarea></th>';
+      }).join('') + '<th></th></tr></thead><tbody>' + m.rows.map(function (r, i) {
+        return '<tr>' + r.map(function (v, c) {
+          return '<td><input value="' + esc(v) + '"' + (c ? ' list="ncOjOpts"' : '') + ' oninput="NobetCloud.ojSet(\'cell\',' + i + ',' + c + ',this.value)"></td>';
+        }).join('') + '<td><button type="button" class="nc-pc-pen nc-pc-del" title="Bu satırı sil" onclick="NobetCloud.ojRow(' + i + ')"><i class="fas fa-trash"></i></button></td></tr>';
+      }).join('') + '</tbody></table></div>' +
+      '<label class="nc-label">Not (çıktının altında görünür; boş bırakırsanız not eklenmez)</label><textarea class="nc-input" rows="3" maxlength="2000" oninput="NobetCloud.ojSet(\'note\',-1,-1,this.value)">' + esc(m.note) + '</textarea>' +
+      '<div class="nc-toolbar" style="margin-top:10px;justify-content:flex-end">' +
+      '<button class="btn" style="background:#059669;color:#fff" onclick="NobetCloud.ojExport(\'png\')"><i class="fas fa-file-image"></i> Joker PNG</button>' +
+      '<button class="btn btn-primary" style="background:#1e40af" onclick="NobetCloud.ojExport(\'word\')"><i class="fas fa-file-word"></i> Joker Word</button>' +
+      '<button class="btn btn-danger" style="background:#b91c1c" onclick="NobetCloud.ojExport(\'pdf\')"><i class="fas fa-file-pdf"></i> Joker PDF</button></div>';
+    box.innerHTML = h;
+  }
+  function ojHowText(how) {
+    if (how === 'data') return '<span class="nc-oj-ok"><i class="fas fa-check-circle"></i> Liste dosyadaki kayıttan birebir yüklendi.</span>';
+    if (how === 'text') return '<span class="nc-oj-warn"><i class="fas fa-exclamation-triangle"></i> Bu dosya eski sürümde üretilmiş; liste dosyadaki yazılardan okundu. Lütfen kontrol edin.</span>';
+    if (how === 'ocr') return '<span class="nc-oj-warn"><i class="fas fa-exclamation-triangle"></i> Bu PNG eski sürümde üretilmiş; liste görüntüden okundu. Okuma hataları olabilir, lütfen her satırı kontrol edip düzeltin.</span>';
+    return '';
+  }
+  async function ojFile(inp) {
+    var f = inp && inp.files && inp.files[0]; if (inp) inp.value = ''; if (!f) return;
+    var go = async function () {
+      ojStatus('<i class="fas fa-spinner fa-spin"></i> Dosya okunuyor…');
+      try {
+        var r = null, nm = f.name.toLowerCase();
+        if (/\.pdf$/.test(nm) || f.type === 'application/pdf') r = await ojReadPdf(await f.arrayBuffer());
+        else if (/\.png$/.test(nm) || f.type === 'image/png') r = await ojReadPng(f);
+        else if (/\.docx$/.test(nm)) { alertBox('Okunamadı', 'Uygulamanın Word çıktısı .doc dosyasıdır. Bu .docx dosyası uygulamada üretilmemiş görünüyor; uygulamanın verdiği .doc, .pdf ya da .png dosyasını seçin.'); ojStatus(''); return; }
+        else r = await ojReadWord(await f.text());
+        if (!r || !r.m || !r.m.rows.length) { ojStatus(''); alertBox('Okunamadı', 'Bu dosyada joker listesi bulunamadı. Uygulamanın "Joker PNG", "Joker PDF" ya da "Joker Word" düğmeleriyle ürettiği dosyayı seçin.'); return; }
+        S.oj = r.m; S.ojHow = r.how; renderOldJoker();
+        toast('Joker listesi yüklendi', 'ok');
+      } catch (e) { ojStatus(''); alertBox('Okunamadı', (e && e.message) || C.friendlyError(e)); }
+    };
+    if (S.oj) confirmBox('Yeni dosya yüklensin mi?', 'Ekrandaki liste ve yaptığınız düzeltmeler yerine seçtiğiniz dosya yüklenecek. Devam edilsin mi?', go); else go();
+  }
+  function ojSet(what, i, c, v) {
+    var m = S.oj; if (!m) return;
+    if (what === 'title') m.title = v; else if (what === 'note') m.note = v;
+    else if (what === 'head' && c >= 0) m.head[c] = v; else if (what === 'cell' && m.rows[i]) m.rows[i][c] = v;
+  }
+  function ojRow(i) {
+    var m = S.oj; if (!m || !m.rows[i]) return;
+    confirmBox('Satırı sil', '"' + (m.rows[i][0] || '') + '" satırı listeden çıkarılacak. Devam edilsin mi?', function () { m.rows.splice(i, 1); renderOldJoker(); });
+  }
+  function ojDD(m) {
+    var fs = 10, cnt = function (i) { return /serviste aktif/i.test(m.head[i] || ''); }, plain = ['servis', 'izinli', 'nöbet ertesi', '-', ''];
+    var body = [m.head.map(function (t, i) { return { text: t, bold: i === 0, fontSize: i === 0 ? fs + 2 : cnt(i) ? fs : fs + 1, fillColor: '#dcfce7', alignment: 'center' }; })];
+    m.rows.forEach(function (r) {
+      body.push(r.map(function (v, i) {
+        if (i === 0) return { text: v, fontSize: fs, alignment: 'center' };
+        if (cnt(i)) return { text: v, fontSize: fs, color: '#475569', alignment: 'center' };
+        var sp = plain.indexOf(String(v).trim().toLocaleLowerCase('tr')) < 0;
+        return { text: v, fontSize: fs, bold: sp, color: sp ? '#7c3aed' : '#334155', alignment: 'center' };
+      }));
+    });
+    var dd = {
+      pageSize: 'A4', pageOrientation: 'portrait', pageMargins: [20, 20, 20, 20],
+      info: { title: 'Joker Çalışma Listesi', subject: OJ_TAG + ojEnc(m) },
+      content: [
+        { text: 'Selçuk Üniversitesi Nöroloji Anabilim Dalı', fontSize: 12, bold: true, alignment: 'center', margin: [0, 0, 0, 2] },
+        { text: m.title || ' ', fontSize: 12, bold: true, alignment: 'center', margin: [0, 0, 0, 2] },
+        { text: 'JOKER ÇALIŞMA LİSTESİ', fontSize: 12, bold: true, alignment: 'center', margin: [0, 0, 0, 10] },
+        { table: { headerRows: 1, widths: m.head.map(function (t, i) { return i === 0 || cnt(i) ? 'auto' : '*'; }), body: body },
+          layout: { hLineWidth: function () { return 0.5; }, vLineWidth: function () { return 0.5; }, hLineColor: function () { return '#aaa'; }, vLineColor: function () { return '#aaa'; },
+            paddingTop: function () { return 4.5; }, paddingBottom: function () { return 4.5; } } }
+      ]
+    };
+    if (m.note.trim()) { dd.content.push({ text: [{ text: 'Not: ', bold: true }, m.note.trim()], fontSize: 11, alignment: 'left', color: '#000000', margin: [0, 8, 0, 0] }); dd.pageSize = { width: 595.28, height: 'auto' }; }
+    return dd;
+  }
+  function ojExport(kind) {
+    var m = S.oj; if (!m) return;
+    m = ojNorm(m); S.ojOut = m;
+    if (typeof pdfMake === 'undefined') { alertBox('Çıktı alınamadı', 'PDF kitaplığı yüklenemedi; sayfayı yenileyip tekrar deneyin.'); return; }
+    if (kind === 'pdf') { var p = pdfMake.createPdf(ojDD(m)); if (typeof window.nbPdfDownload === 'function') window.nbPdfDownload(p, 'joker_listesi_duzeltilmis.pdf'); else p.download('joker_listesi_duzeltilmis.pdf'); return; }
+    if (kind === 'png') { if (typeof window.downloadPdfMakeAsPng === 'function') window.downloadPdfMakeAsPng(ojDD(m), 'joker_listesi_duzeltilmis.png'); return; }
+    var e = function (v) { return esc(v).replace(/\n/g, '<br>'); }, plain = ['servis', 'izinli', 'nöbet ertesi', '-', ''];
+    var html = '<html><head><meta charset="utf-8"></head><body>' + (m.title ? '<p style="text-align:center;font-weight:bold">' + esc(m.title) + ' — JOKER ÇALIŞMA LİSTESİ</p>' : '') +
+      '<table border="1" style="border-collapse:collapse; width:100%;"><thead><tr style="background:#f3e8ff;">' + m.head.map(function (t, i) { return '<th' + (i ? ' style="font-weight:normal;"' : '') + '>' + e(t) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      m.rows.map(function (r) { return '<tr style="border-bottom: 1px solid #ddd;">' + r.map(function (v, i) { var sp = i > 0 && !/serviste aktif/i.test(m.head[i] || '') && plain.indexOf(String(v).trim().toLocaleLowerCase('tr')) < 0; return '<td style="' + (sp ? 'color:#7c3aed; font-weight:bold;' : '') + (i && /serviste aktif/i.test(m.head[i] || '') ? 'text-align:center;' : '') + '">' + e(v) + '</td>'; }).join('') + '</tr>'; }).join('') +
+      '</tbody></table>' + (m.note.trim() ? '<p class="joker-note"><b>Not:</b> ' + e(m.note.trim()) + '</p>' : '') + '<!--' + OJ_TAG + ojEnc(m) + '--></body></html>';
+    var b = new Blob([html], { type: 'application/msword' });
+    if (typeof window.nbSaveFile === 'function') window.nbSaveFile(b, 'joker_listesi_duzeltilmis.doc', 'application/msword'); else deliverFile(b, 'joker_listesi_duzeltilmis.doc', 'application/msword');
+  }
+
+  // ------------------------------------------------------------------ Süt İzni (app_settings 'milk_leave', yalnızca yönetici)
+  // { list: { asistanId: '13:30' | '15:30' } } — süt iznindeki asistanın mesaiden çıkış saati.
+  // 6. Joker sayfası: süt iznindeki asistan özellikli bir birimde tek başına çalışıyorsa, o saatten sonra birimin boş kaldığı
+  // kırmızı uyarıyla gösterilir (ilerlemeyi engellemez).
+  var MILK_TIMES = ['13:30', '15:30'];
+  async function loadMilk() {
+    try {
+      var r = await C.getClient().from('app_settings').select('*').eq('key', 'milk_leave').maybeSingle();
+      if (r.error) return;
+      S.milk = { row: r.data || null, list: (r.data && r.data.value && r.data.value.list && typeof r.data.value.list === 'object') ? r.data.value.list : {} };
+    } catch (e) { return; }
+    milkChanged();
+  }
+  function milkChanged() {
+    try { if (typeof window.refreshYbJokerWarnings === 'function') window.refreshYbJokerWarnings(); } catch (e) {}
+    if ($('ncMilkBody') && !S.milkDirty) { S.milkDraft = null; renderMilk(); }
+  }
+  // Program (index.html) için: ad → çıkış saati
+  window.__nobetMilkByName = function () {
+    var out = {}, list = (S.milk && S.milk.list) || {};
+    ((S.defs && S.defs.assistants) || []).forEach(function (a) { if (a.is_active && MILK_TIMES.indexOf(list[a.id]) >= 0) out[String(a.full_name || '').trim()] = list[a.id]; });
+    return out;
+  };
+  function openMilk() {
+    S.milkDraft = null; S.milkDirty = false;
+    ensureModal('ncMilkModal', '<div class="modal-content nc-modal-sm nc-milk-modal">' +
+      '<div class="modal-header"><h2><i class="fas fa-baby" style="color:#db2777"></i> Süt İzni</h2><span class="close-modal" onclick="NobetCloud.close(\'ncMilkModal\')">&times;</span></div>' +
+      '<div id="ncMilkBody"><div class="nc-empty"><i class="fas fa-spinner fa-spin"></i> Yükleniyor…</div></div></div>');
+    $('ncMilkModal').style.zIndex = 4000;
+    show('ncMilkModal');
+    loadMilk().then(renderMilk);
+  }
+  function renderMilk() {
+    var box = $('ncMilkBody'); if (!box) return;
+    if (!S.milkDraft) S.milkDraft = JSON.parse(JSON.stringify((S.milk && S.milk.list) || {}));
+    var d = S.milkDraft, act = activeAssistants();
+    var n = act.filter(function (a) { return d[a.id] !== undefined; }).length;
+    var h = '<p class="nc-hint"><i class="fas fa-info-circle"></i> Süt izninde olan asistanları seçin ve mesaiden çıkış saatini belirleyin (13:30 seçilirse asistan 13:30\'da çıkar). ' +
+      'Süt iznindeki asistan bir özellikli birimde tek başına çalışıyorsa <b>6. Joker</b> sayfasında o saatten sonra birimin boş kaldığı kırmızı uyarıyla gösterilir; liste hazırlamanız engellenmez. ' +
+      'Değişiklikler en altta <b>Onayla</b> deyince kaydedilir.</p>' +
+      '<h3 class="nc-h3">Asistanlar <span class="nc-count">' + n + ' seçili</span></h3><div class="nc-genlist nc-milk-list">' +
+      act.map(function (a) {
+        var on = d[a.id] !== undefined, t = d[a.id];
+        return '<div class="nc-milk-row' + (on ? ' on' : '') + '"><label class="nc-milk-nm"><input type="checkbox" ' + (on ? 'checked' : '') + ' data-a="' + esc(a.id) + '" onchange="NobetCloud.milkPick(this.getAttribute(\'data-a\'),this.checked)"> ' + esc(a.full_name) + '</label>' +
+          '<span class="nc-milk-times">' + MILK_TIMES.map(function (x) {
+            return '<button type="button" class="nc-milk-t' + (on && t === x ? ' sel' : '') + '"' + (on ? '' : ' disabled') + ' data-a="' + esc(a.id) + '" data-t="' + x + '" onclick="NobetCloud.milkTime(this.getAttribute(\'data-a\'),this.getAttribute(\'data-t\'))"><i class="far fa-clock"></i> ' + x + '</button>';
+          }).join('') + '</span></div>';
+      }).join('') + '</div>' +
+      '<div class="nc-row-end" style="margin-top:12px"><button class="btn btn-ghost nc-ghost" onclick="NobetCloud.close(\'ncMilkModal\')">Vazgeç</button>' +
+      '<button class="btn btn-primary" id="ncMilkSave" onclick="NobetCloud.milkSave()"><i class="fas fa-check"></i> Onayla</button></div>';
+    box.innerHTML = h;
+  }
+  function milkPick(id, on) {
+    if (!S.milkDraft) return; S.milkDirty = true;
+    if (on) S.milkDraft[id] = S.milkDraft[id] || null; else delete S.milkDraft[id];
+    renderMilk();
+  }
+  function milkTime(id, t) { if (!S.milkDraft || MILK_TIMES.indexOf(t) < 0) return; S.milkDirty = true; S.milkDraft[id] = t; renderMilk(); }
+  function milkSave() {
+    var d = S.milkDraft || {}, act = activeAssistants();
+    var sel = act.filter(function (a) { return d[a.id] !== undefined; });
+    var noTime = sel.filter(function (a) { return MILK_TIMES.indexOf(d[a.id]) < 0; });
+    if (noTime.length) { alertBox('Saat seçin', 'Şu asistanlar için çıkış saati (13:30 veya 15:30) seçilmedi: ' + noTime.map(function (a) { return a.full_name; }).join(', ') + '.'); return; }
+    var list = {}; sel.forEach(function (a) { list[a.id] = d[a.id]; });
+    var msg = sel.length ? 'Süt izninde olacak asistanlar:\n' + sel.map(function (a) { return '• ' + a.full_name + ' — ' + d[a.id] + '\'da çıkar'; }).join('\n') : 'Hiçbir asistan süt izninde olmayacak.';
+    C.dialog({ title: 'Süt İzni onayı', message: msg + '\n\nKaydedilsin mi?', okText: 'Onayla', cancelText: 'Vazgeç' }).then(async function (ok) {
+      if (!ok) return;
+      var c = C.getClient(), row = S.milk && S.milk.row, value = { list: list };
+      var r = row ? await c.from('app_settings').update({ value: value }).eq('key', 'milk_leave').eq('version', row.version).select()
+                  : await c.from('app_settings').insert({ key: 'milk_leave', value: value }).select();
+      if (r.error || !r.data || !r.data.length) { alertBox('Kaydedilemedi', r.error ? C.friendlyError(r.error) : 'Süt izni başka bir oturumda değişti; güncel hâli yüklendi.'); S.milkDirty = false; S.milkDraft = null; return loadMilk().then(renderMilk); }
+      S.milk = { row: r.data[0], list: list }; S.milkDirty = false; S.milkDraft = null;
+      toast('Süt izni kaydedildi', 'ok');
+      NobetCloud.close('ncMilkModal');
+      milkChanged();
+    });
   }
 
   // ------------------------------------------------------------------ Görev Yeri Sayacı (app_settings 'place_counter', yalnızca yönetici)
@@ -2571,7 +2991,8 @@
     // Asistan listesi (aktif ve pasif tek listede, ekleme kutusu içinde) ve yanında Kıdem Düzenle
     h += '<div class="nc-toolbar"><button class="btn btn-dark" onclick="NobetCloud.toggleAsList()"><i class="fas ' + (S.showAsList ? 'fa-chevron-up' : 'fa-chevron-down') + '"></i> Asistan Listesi <span class="nc-count" style="background:#fff;color:#0f172a">' + list.length + '</span></button>' +
       '<button class="btn btn-dark" onclick="NobetCloud.toggleSeniority()"><i class="fas ' + (S.showSeniority ? 'fa-chevron-up' : 'fa-sort-amount-down') + '"></i> Kıdem Düzenle</button>' +
-      '<button class="btn" style="background:#0ea5e9;color:#fff" onclick="NobetCloud.openPlaceCounter()" title="Her asistanın hangi görev yerinde kaç ay çalıştığı ve kaç aylık olduğu"><i class="fas fa-table"></i> Görev Yerleri ve Süresi</button></div>';
+      '<button class="btn" style="background:#0ea5e9;color:#fff" onclick="NobetCloud.openPlaceCounter()" title="Her asistanın hangi görev yerinde kaç ay çalıştığı ve kaç aylık olduğu"><i class="fas fa-table"></i> Görev Yerleri ve Süresi</button>' +
+      '<button class="btn" style="background:#db2777;color:#fff" onclick="NobetCloud.openMilk()" title="Süt izninde olan asistanlar ve mesaiden çıkış saatleri"><i class="fas fa-baby"></i> Süt İzni</button></div>';
     if (S.showSeniority) h += '<div class="nc-subbox" style="margin-bottom:10px"><h3 class="nc-h3" style="margin-top:0">Kıdem Sırası</h3>' + renderSeniority() + '</div>';
     if (S.showAsList) {
       h += '<div class="nc-subbox">' +
@@ -3981,6 +4402,14 @@
       var t = $('ncPTitle').value.trim(), s = $('ncPStart').value, e = $('ncPEnd').value;
       if (!t || !s || !e) { $('ncPErr').textContent = 'Tüm alanları doldurun.'; return; }
       if (e < s) { $('ncPErr').textContent = 'Bitiş tarihi başlangıçtan önce olamaz.'; return; }
+      if (!p) { // yeni dönem hemen açılır: önce onay
+        var on = await staffNotifyOn('staff_period_open');
+        confirmBox('Dönemi Aç', '"' + t + '" oluşturulup açılacak. Personel bu döneme istek ve mesaj gönderebilir.' + periodOpenNotifyNote(on) + ' Onaylıyor musunuz?', function () { savePeriodNow(t, s, e); });
+        return;
+      }
+      savePeriodNow(t, s, e);
+    };
+    var savePeriodNow = async function (t, s, e) {
       var c = C.getClient();
       var r = p ? await c.from('request_periods').update({ title: t, start_date: s, end_date: e }).eq('id', p.id).eq('version', p.version).select()
                 : await c.from('request_periods').insert({ title: t, start_date: s, end_date: e, is_open: true }).select();
@@ -3993,6 +4422,10 @@
     };
     show('ncEditModal');
   }
+  // Dönem açılınca (Bildirim Ayarları'nda açıksa) asistanlara "Nöbet istekleri açıldı" bildirimi gider; onay penceresinde söylenir
+  function periodOpenNotifyNote(on) {
+    return on ? ' Bildirim Ayarları\'na göre bildirimleri açık asistanlara "Nöbet istekleri açıldı" bildirimi gidecek.' : ' Bildirim Ayarları\'nda bu bildirim kapalı; kimseye bildirim gitmez.';
+  }
   function togglePeriod() {
     var p = S.msg.periods.find(function (x) { return x.id === S.msg.periodId; }); if (!p) return;
     var go = async function () {
@@ -4003,7 +4436,8 @@
       S.quickPeriods = null;
       loadPeriods(p.id);
     };
-    if (p.is_open) confirmBox('Dönemi Kapat', '"' + p.title + '" kapatılacak. Personel bu döneme mesaj yazamaz ve kendi mesajı personel ekranından kalkar. Mesajlar silinmez; burada "Eski Dönem Mesajları" altında saklanır. Dönemi tekrar açabilirsiniz.', go); else go();
+    if (p.is_open) confirmBox('Dönemi Kapat', '"' + p.title + '" kapatılacak. Personel bu döneme mesaj yazamaz ve kendi mesajı personel ekranından kalkar. Mesajlar silinmez; burada "Eski Dönem Mesajları" altında saklanır. Dönemi tekrar açabilirsiniz.', go);
+    else staffNotifyOn('staff_period_open').then(function (on) { confirmBox('Dönemi Aç', '"' + p.title + '" açılacak. Personel bu döneme istek ve mesaj gönderebilir.' + periodOpenNotifyNote(on) + ' Onaylıyor musunuz?', go); });
   }
   function copyMsg(id) {
     var r = S.msg.rows.find(function (x) { return x.message_id === id; }); if (!r) return;
@@ -4125,6 +4559,12 @@
       '.nc-pc-ghost{position:fixed;z-index:100001;pointer-events:none;transform:translate(-50%,-130%);background:#0ea5e9;color:#fff;font-weight:700;font-size:.85rem;padding:5px 10px;border-radius:8px;box-shadow:0 8px 20px rgba(0,0,0,.25);white-space:nowrap}',
       '.nc-req-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}.nc-req-tab{flex:1;min-width:140px;border:1px solid #cbd5e1;background:#f8fafc;border-radius:10px;padding:9px 10px;font-weight:600;cursor:pointer;font-size:.92rem}.nc-req-tab.on{background:#eff6ff;border-color:#3b82f6;box-shadow:0 0 0 2px #bfdbfe}',
       '.nc-req-lim{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px 10px;margin:8px 0}.nc-req-lim label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.nc-req-lim small{color:#64748b;display:block;margin-top:4px}.nc-req-modal{width:760px!important;max-width:96%!important}.nc-req-num{width:76px!important;flex:none!important;min-width:0;padding:4px 6px!important;text-align:center}.nc-genitem.nc-req .nc-req-num{height:30px}',
+      '.nc-oj-modal{width:1100px!important;max-width:97%!important}.nc-oj-status{margin:6px 0;font-size:.88rem}.nc-oj-ok{color:#15803d;font-weight:600}.nc-oj-warn{color:#b45309;font-weight:600}',
+      '.nc-oj-wrap{overflow:auto;max-height:55vh;border:1px solid #e2e8f0;border-radius:10px;margin:8px 0}.nc-oj-table{border-collapse:collapse;width:100%;font-size:.85rem}.nc-oj-table th{background:#dcfce7;position:sticky;top:0;z-index:1;padding:3px}',
+      '.nc-oj-table td{border-top:1px solid #f1f5f9;padding:2px}.nc-oj-table input,.nc-oj-table textarea{width:100%;min-width:84px;box-sizing:border-box;border:1px solid #e2e8f0;border-radius:6px;padding:4px 5px;font:inherit;text-align:center;background:#fff}.nc-oj-table textarea{resize:vertical;font-weight:600}',
+      '.nc-milk-modal{width:560px!important;max-width:96%!important}.nc-milk-list{max-height:55vh}.nc-milk-row{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid #f1f5f9;flex-wrap:wrap}.nc-milk-row.on{background:#fdf2f8}',
+      '.nc-milk-nm{flex:1;display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer;min-width:160px}.nc-milk-nm input{width:18px;height:18px;margin:0}.nc-milk-times{display:flex;gap:6px}',
+      '.nc-milk-t{border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:5px 10px;font-weight:600;cursor:pointer;font-size:.85rem}.nc-milk-t:disabled{opacity:.35;cursor:not-allowed}.nc-milk-t.sel{background:#db2777;border-color:#db2777;color:#fff}',
       '.nc-pc-out{border:0;background:none;color:#94a3b8;cursor:pointer;padding:0 2px;margin-left:4px;font-size:.78rem;vertical-align:baseline}.nc-pc-out:hover{color:#dc2626}.nc-pc-gone{margin-top:10px}.nc-pc-gone .nc-pc-chip{cursor:pointer;margin:2px 4px 2px 0}',
       '.nc-pc-table th.nc-pc-nt{font-style:italic;font-weight:600;color:#64748b}.nc-pc-tag-nt{background:#f1f5f9;color:#64748b}',
       '.nc-pc-tag{background:#e0f2fe;color:#0369a1;border-radius:999px;padding:1px 7px;font-size:.7rem;font-weight:600}.nc-pc-del{color:#dc2626}.nc-pc-del:hover{background:#fef2f2}',
@@ -4204,6 +4644,7 @@
     redirectLocalEditors();
     hookLocalAdders();
     hookSaveData();
+    hookJokerExports();
     var cache = cacheRead();
     if (cache) { applyDefinitions(cache, { fromCache: true }); setStatus('cache'); }
     if (!C.configured) return;
@@ -4243,6 +4684,8 @@
     _setMsgRows: function (rows) { S.msg.rows = rows; },
     _previewImport: function (rows, opts) { var old = S.msg.rows; S.msg.rows = rows; try { return planCalendarImport(false, opts); } finally { S.msg.rows = old; } },
     openPlaceCounter: openPlaceCounter, pcExport: pcExport, pcMoveCol: pcMoveCol, pcDraft: pcDraftSave, pcAddExtra: pcAddExtra, pcDelExtra: pcDelExtra, pcHideA: pcHideA,
+    openMilk: openMilk, milkPick: milkPick, milkTime: milkTime, milkSave: milkSave,
+    openOldJoker: openOldJoker, ojFile: ojFile, ojSet: ojSet, ojRow: ojRow, ojExport: ojExport,
     pcExtraDraft: function (t) { S.pcExtraDraft = t; }, pcStart: pcSetStart, pcRenameCol: pcRenameCol, pcSet: pcSet, pcBlur: pcBlur, pcHide: pcHide, pcGroup: pcGroup, pcUngroup: pcUngroup,
     pcView: function (v) { S.pcView = v; renderPlaceCounter(); },
     toggleSeniority: function () { S.showSeniority = !S.showSeniority; renderPanel(); },
@@ -4269,7 +4712,7 @@
     annAll: function (on) { if (on) annVisible().forEach(function (a) { S.annSel[a.id] = true; }); else S.annSel = {}; renderAnnList(); },
     openReqSettings: openReqSettings, reqSetGlobal: reqSetGlobal, reqSetPerson: reqSetPerson,
     reqSetTab: function (k) { S.reqTab = k; S.reqQ = ''; renderReqSettings(); }, reqSetLimit: reqSetLimit, reqSetPersonLimit: reqSetPersonLimit, reqSetWeekday: reqSetWeekday,
-    openNotifySettings: openNotifySettings, notifySet: notifySet, notifySetAll: notifySetAll, notifyView: notifyView, staffNotifyOn: staffNotifyOn,
+    openNotifySettings: openNotifySettings, notifySet: notifySet, notifySetAll: notifySetAll, notifyView: notifyView, staffNotifyOn: staffNotifyOn, notifyStaffTest: notifyStaffTest,
     reqSetFilter: function (v) { S.reqQ = v; renderReqSettings(); },
     archOpen: archOpen, archDelete: archDelete, archUpload: archUpload, archUploadOpen: archUploadOpen, archInfo: archInfo, archTipPlace: archTipPlace,
     archYear: function (y) { S.archYear = y; renderPanel(); },
