@@ -310,6 +310,7 @@
 
   function applyDefinitions(d, opts) {
     opts = opts || {};
+    setTimeout(gicoSoon, 0); // yeni/yeniden adlandırılan asistanlar için simgeler
     var prev = S.applied;
     var derived = deriveDefinitions(d);
     S.jokerHierarchy = derived.jokerHierarchy.length ? derived.jokerHierarchy : null;
@@ -1453,6 +1454,7 @@
     if (!tabs || !body) return;
     var g = groupOf(S.tab);
     GROUP_LAST[g[0]] = S.tab;
+    body.setAttribute('data-nc-group', g[0]); // "Çalışma ve Nöbet Yerleri"nde cinsiyet simgesi gösterilmez
     tabs.innerHTML = '<div class="nc-tabrow">' + GROUPS.map(function (t) {
       return '<button class="nc-tab' + (t[0] === 'assistants' ? ' nc-tab-red' : '') + (g[0] === t[0] ? ' active' : '') + '" onclick="NobetCloud.tab(\'' + t[0] + '\')"><i class="fas ' + t[1] + '"></i> ' + t[2] + '</button>';
     }).join('') + '</div>' + (g[3].length > 1 ? '<div class="nc-subtabs">' + g[3].map(function (id) {
@@ -2132,6 +2134,7 @@
       var set = (r.data && r.data.value && r.data.value.set && typeof r.data.value.set === 'object') ? r.data.value.set : {};
       S.gender = { row: r.data || null, set: set };
     } catch (e) { return; }
+    gicoRefresh();
     if (isPanelOpen() && S.tab === 'assistants') renderPanel();
     if ($('ncMilkBody') && !S.milkDirty) renderMilk();
   }
@@ -2171,10 +2174,76 @@
                 : await c.from('app_settings').insert({ key: 'assistant_gender', value: { set: set } }).select();
     if (r.error || !r.data || !r.data.length) { alertBox('Kaydedilemedi', r.error ? C.friendlyError(r.error) : 'Başka bir oturumda değişti; güncel hâli yüklendi, tekrar deneyin.'); return loadGender(); }
     S.gender = { row: r.data[0], set: set };
+    gicoRefresh();
     NobetCloud.close('ncGenderModal'); toast('Cinsiyet kaydedildi', 'ok');
     if (isPanelOpen() && S.tab === 'assistants') renderPanel();
     if ($('ncMilkBody') && !S.milkDirty) renderMilk();
   }
+  // Ekranda asistan adı geçen her yerde (admin paneli ve nöbet programı) adın soluna pembe kadın / mavi erkek simgesi.
+  // Simge yalnızca ekran içindir: PNG/PDF/Word çıktıları veriden üretilir (simge girmez), yazdırmada da gizlenir.
+  // Hariç: 3. Çalışma Yerleri sayfası, admin panelinde "Çalışma ve Nöbet Yerleri", seçim kutuları ve yazı alanları.
+  // Simgenin metni yoktur ve tıklamayı geçirir; programın okuduğu ad ve tıklama davranışı değişmez.
+  var GICO_SKIP_TAGS = { SCRIPT: 1, STYLE: 1, SELECT: 1, OPTION: 1, INPUT: 1, TEXTAREA: 1, NOSCRIPT: 1, svg: 1, SVG: 1 };
+  var GICO_SKIP_AREA = '#p3, [data-nc-group="places"], [data-no-gico], [contenteditable=""], [contenteditable="true"], .nc-gender-pick, #ncGenderModal';
+  var gicoTimer = null, gicoObs = null, gicoRx = null, gicoKey = '';
+  function gicoIndex() {
+    var list = (S.defs && S.defs.assistants) || [], by = {}, names = [];
+    list.forEach(function (a) {
+      var g = genderOf(a).g, n = String(a.full_name || '').trim(); if (!g || n.length < 3) return;
+      var k = n.toLocaleUpperCase('tr-TR'); if (by[k] && by[k] !== g) { by[k] = 'X'; return; } by[k] = g; names.push(n);
+    });
+    var key = names.map(function (n) { return n + by[n.toLocaleUpperCase('tr-TR')]; }).sort().join('|');
+    if (key !== gicoKey) {
+      gicoKey = key;
+      var esc2 = function (x) { return x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); };
+      names.sort(function (a, b) { return b.length - a.length; });
+      gicoRx = names.length ? new RegExp('^(' + names.map(esc2).join('|') + ')(?=$|[\\s,(:\\-–])', 'i') : null;
+    }
+    return by;
+  }
+  function gicoMake(g) {
+    var i = document.createElement('i');
+    i.className = 'nc-gico fas ' + (g === 'K' ? 'fa-person-dress k' : 'fa-person e');
+    i.setAttribute('aria-hidden', 'true'); i.setAttribute('data-g', g);
+    return i;
+  }
+  function gicoScan() {
+    gicoTimer = null;
+    var by = gicoIndex(); if (!gicoRx || !document.body) return;
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null), todo = [], node;
+    while ((node = walker.nextNode())) {
+      var t = node.nodeValue; if (!t || t.length < 3 || t.length > 120) continue;
+      var tt = t.replace(/^\s+/, ''); var m = gicoRx.exec(tt); if (!m) continue;
+      var p = node.parentNode; if (!p || p.nodeType !== 1 || GICO_SKIP_TAGS[p.nodeName]) continue;
+      var g = by[m[1].toLocaleUpperCase('tr-TR')]; if (g !== 'K' && g !== 'E') continue;
+      var prev = node.previousSibling;
+      while (prev && prev.nodeType === 3 && !prev.nodeValue.trim()) prev = prev.previousSibling;
+      if (prev && prev.nodeType === 1 && prev.classList && prev.classList.contains('nc-gico')) { if (prev.getAttribute('data-g') !== g) todo.push([node, g, prev]); continue; }
+      if (prev && prev.nodeType === 1 && prev.classList && prev.classList.contains('nc-gender')) continue; // Asistan Listesi'nde tıklanır simge zaten var
+      if (p.closest && (p.closest(GICO_SKIP_AREA) || p.closest('.nc-name') && p.closest('.nc-item') && p.closest('.nc-item').querySelector('.nc-gender'))) continue;
+      todo.push([node, g, null]);
+    }
+    if (!todo.length) return;
+    if (gicoObs) gicoObs.disconnect();
+    todo.forEach(function (x) { if (x[2]) x[2].remove(); if (x[0].parentNode) x[0].parentNode.insertBefore(gicoMake(x[1]), x[0]); });
+    gicoObserve();
+  }
+  function gicoSoon() { if (!gicoTimer) gicoTimer = setTimeout(gicoScan, 150); }
+  function gicoObserve() {
+    if (!window.MutationObserver || !document.body) return;
+    if (!gicoObs) gicoObs = new MutationObserver(function (muts) {
+      for (var i = 0; i < muts.length; i++) {
+        var t = muts[i].target;
+        if (muts[i].type === 'characterData' || (muts[i].addedNodes && muts[i].addedNodes.length) ) { gicoSoon(); return; }
+        if (t && t.classList && t.classList.contains('nc-gico')) continue;
+      }
+    });
+    gicoObs.observe(document.body, { childList: true, subtree: true, characterData: true });
+  }
+  function gicoStart() { gicoObserve(); gicoSoon(); }
+  // Cinsiyet ya da asistan listesi değişince simgeler yenilenir
+  function gicoRefresh() { gicoKey = ''; document.querySelectorAll('.nc-gico').forEach(function (e) { e.remove(); }); gicoSoon(); }
+
   function genderUnknown() { return activeAssistants().filter(function (a) { return !genderOf(a).g; }); }
 
   // ------------------------------------------------------------------ Süt İzni (app_settings 'milk_leave', yalnızca yönetici)
@@ -2253,8 +2322,8 @@
       if (we) h += '<div class="nc-milk-day we" title="Hafta sonu işaretlenemez"><span>' + day + '</span></div>';
       else h += '<button type="button" class="nc-milk-day' + (t ? ' t' + t.slice(0, 2) : '') + '" data-d="' + ds + '" onclick="NobetCloud.milkDay(this.getAttribute(\'data-d\'))"><span>' + day + '</span><small>' + (t || '') + '</small></button>';
     }
-    h += '</div><p class="nc-hint" style="margin:6px 0 0">Üstten saati seçip günlere dokunun; aynı saate tekrar dokunmak o günü temizler. Takvimde işaretli günlerde o saat geçerlidir' +
-      (S.milkDraft.list[id] ? '; işaretsiz hafta içi günlerde varsayılan <b>' + S.milkDraft.list[id] + '</b> geçerlidir.' : '; varsayılan saat seçilmediği için yalnızca işaretli günler süt izni sayılır.') +
+    h += '</div><p class="nc-hint" style="margin:6px 0 0">Üstten saati seçip günlere dokunun; aynı saate tekrar dokunmak o günü temizler. Yalnızca işaretli günler süt izni sayılır.' +
+      (S.milkDraft.list[id] ? ' Şu an her hafta içi gün <b>' + S.milkDraft.list[id] + '</b> seçili; takvimden gün işaretlerseniz bu sabit saatin kaldırılması sorulur.' : '') +
       ' Hafta sonları işaretlenemez.</p></div>';
     return h;
   }
@@ -2263,7 +2332,7 @@
     if (!S.milkDraft) S.milkDraft = JSON.parse(JSON.stringify({ list: (S.milk && S.milk.list) || {}, days: (S.milk && S.milk.days) || {} }));
     var d = S.milkDraft, act = milkAssistants(), unk = genderUnknown();
     var n = act.filter(function (a) { return d.list[a.id] !== undefined; }).length;
-    var h = '<p class="nc-hint"><i class="fas fa-info-circle"></i> Süt izninde olan asistanları seçin. Her gün aynı saatte çıkıyorsa <b>13:30</b> ya da <b>15:30</b> seçin; günlere göre değişiyorsa <b>Takvim</b>\'den gün gün işaretleyin (ikisi birlikte de olur: takvimdeki gün, varsayılan saatin önüne geçer). ' +
+    var h = '<p class="nc-hint"><i class="fas fa-info-circle"></i> Süt izninde olan asistanları seçin. Her gün aynı saatte çıkıyorsa <b>13:30</b> ya da <b>15:30</b> seçin; günlere göre değişiyorsa <b>Takvim</b>\'den gün gün işaretleyin. Bir kişi için ikisinden yalnızca biri kullanılır; birinden diğerine geçerken size sorulur. ' +
       'Süt iznindeki asistan bir özellikli birimde tek başına çalışıyorsa <b>6. Joker</b> sayfasında o saatten sonra birimin boş kaldığı kırmızı uyarıyla gösterilir; liste hazırlamanız engellenmez. ' +
       'Değişiklikler en altta <b>Onayla</b> deyince kaydedilir.</p>' +
       (unk.length ? '<p class="nc-hint" style="color:#b45309"><i class="fas fa-venus-mars"></i> Bu listede yalnızca kadın asistanlar var. Cinsiyeti belirlenemeyen ' + unk.length + ' kişi listede görünmüyor (' + unk.map(function (a) { return esc(a.full_name); }).join(', ') + '); Asistan Listesi\'nde adın solundaki ? simgesinden atayabilirsiniz.</p>' : '') +
@@ -2290,9 +2359,17 @@
     renderMilk();
   }
   // Varsayılan saat: aynı saate tekrar basmak kaldırır (yalnızca takvim günleri kalır)
+  // Bir kişi için ya sabit saat (her hafta içi gün) ya da takvimden gün gün saat kullanılır; ikisi karışmaz.
+  // Takvimde işaretli gün varken sabit saat seçilirse önce takvim günlerinin kaldırılması sorulur.
   function milkTime(id, t) {
-    if (!S.milkDraft || MILK_TIMES.indexOf(t) < 0 || S.milkDraft.list[id] === undefined) return; S.milkDirty = true;
-    S.milkDraft.list[id] = S.milkDraft.list[id] === t ? '' : t; renderMilk();
+    if (!S.milkDraft || MILK_TIMES.indexOf(t) < 0 || S.milkDraft.list[id] === undefined) return;
+    var go = function () { S.milkDirty = true; S.milkDraft.list[id] = S.milkDraft.list[id] === t ? '' : t; renderMilk(); };
+    var n = milkDayCount(id);
+    if (!n || S.milkDraft.list[id] === t) return go();
+    var a = findAs(id);
+    C.dialog({ title: 'Takvimdeki günler kaldırılsın mı?', message: (a ? a.full_name + ' için t' : 'T') + 'akvimde ' + n + ' gün işaretli (' + milkSummaryDays(S.milkDraft.days[id]) + ').\n\n' +
+      'Her hafta içi gün ' + t + ' seçmek için takvimdeki işaretli günler kaldırılacak. Onaylıyor musunuz?', okText: 'Evet, kaldır', cancelText: 'Vazgeç' })
+      .then(function (ok) { if (!ok) return; delete S.milkDraft.days[id]; if (S.milkCal && S.milkCal.id === id) S.milkCal = null; go(); });
   }
   function milkCal(id) {
     if (!S.milkDraft || S.milkDraft.list[id] === undefined) return;
@@ -2304,11 +2381,21 @@
   function milkBrush(t) { if (!S.milkCal) return; S.milkCal.brush = MILK_TIMES.indexOf(t) >= 0 ? t : ''; renderMilk(); }
   function milkDay(ds) {
     var c = S.milkCal; if (!c || !S.milkDraft || !/^\d{4}-\d{2}-\d{2}$/.test(ds) || milkIsWeekend(ds)) return;
-    var d = (S.milkDraft.days[c.id] = S.milkDraft.days[c.id] || {});
-    S.milkDirty = true;
-    if (!c.brush || d[ds] === c.brush) delete d[ds]; else d[ds] = c.brush;
-    if (!Object.keys(d).length) delete S.milkDraft.days[c.id];
-    renderMilk();
+    var id = c.id, fixed = S.milkDraft.list[id];
+    var go = function () {
+      var d = (S.milkDraft.days[id] = S.milkDraft.days[id] || {});
+      S.milkDirty = true;
+      if (!c.brush || d[ds] === c.brush) delete d[ds]; else d[ds] = c.brush;
+      if (!Object.keys(d).length) delete S.milkDraft.days[id];
+      renderMilk();
+    };
+    // Sabit saat seçiliyken takvimden gün işaretlenirse önce sabit saatin kaldırılması sorulur (ikisi karışmaz)
+    if (fixed && c.brush) {
+      var a = findAs(id);
+      return C.dialog({ title: 'Sabit saat kaldırılsın mı?', message: (a ? a.full_name + ' için h' : 'H') + 'er hafta içi gün ' + fixed + ' seçili.\n\nTakvimden gün gün saat seçmek için bu sabit saat kaldırılacak; yalnızca takvimde işaretlediğiniz günler geçerli olur. Onaylıyor musunuz?', okText: 'Evet, kaldır', cancelText: 'Vazgeç' })
+        .then(function (ok) { if (!ok) return; S.milkDraft.list[id] = ''; go(); });
+    }
+    go();
   }
   function milkSummaryDays(o) {
     var by = { '13:30': [], '15:30': [] };
@@ -4776,6 +4863,7 @@
       '.nc-oj-table td{border-top:1px solid #f1f5f9;padding:2px}.nc-oj-table input,.nc-oj-table textarea{width:100%;min-width:84px;box-sizing:border-box;border:1px solid #e2e8f0;border-radius:6px;padding:4px 5px;font:inherit;text-align:center;background:#fff}.nc-oj-table textarea{resize:vertical;font-weight:600}',
       '.nc-milk-modal{width:640px!important;max-width:96%!important}.nc-milk-list{max-height:55vh}.nc-milk-row{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid #f1f5f9;flex-wrap:wrap}.nc-milk-row.on{background:#fdf2f8}',
       '.nc-milk-nm{flex:1;display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer;min-width:160px}.nc-milk-nm input{width:18px;height:18px;margin:0}.nc-milk-times{display:flex;gap:6px}',
+      '.nc-gico{pointer-events:none;margin-right:4px;font-size:.85em;font-style:normal}.nc-gico.k{color:#db2777}.nc-gico.e{color:#2563eb}@media print{.nc-gico{display:none!important}}',
       '.nc-gender{border:0;background:transparent;width:26px;height:26px;border-radius:50%;cursor:pointer;font-size:1.05rem;flex:none;display:inline-flex;align-items:center;justify-content:center;margin-right:2px}.nc-gender.k{color:#db2777;background:#fdf2f8}.nc-gender.e{color:#2563eb;background:#eff6ff}.nc-gender.u{color:#94a3b8;background:#f1f5f9;font-size:.85rem}',
       '.nc-gender-warn{background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:8px;padding:8px 10px;margin:6px 0;font-size:.88rem}.nc-gender-warn a{color:#92400e;font-weight:700}.nc-gender-pick{display:flex;gap:8px}.nc-gpick{flex:1;border:2px solid #e2e8f0;background:#fff;border-radius:10px;padding:12px;font-weight:700;font-size:1rem;cursor:pointer}',
       '.nc-gpick.k{color:#db2777}.nc-gpick.e{color:#2563eb}.nc-gpick.k.sel{background:#db2777;border-color:#db2777;color:#fff}.nc-gpick.e.sel{background:#2563eb;border-color:#2563eb;color:#fff}',
@@ -4865,6 +4953,7 @@
     hookLocalAdders();
     hookSaveData();
     hookJokerExports();
+    gicoStart();
     var cache = cacheRead();
     if (cache) { applyDefinitions(cache, { fromCache: true }); setStatus('cache'); }
     if (!C.configured) return;
