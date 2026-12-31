@@ -18,10 +18,10 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <!-- Supabase (merkezi tanımlar + Asistan İstek Mesajları). Bağlantı yoksa uygulama yerel kayıtlarla çalışmaya devam eder. -->
     <script defer src="vendor/supabase-js-2.45.4.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-    <script defer src="config.js?v=20261231c"></script>
-    <script defer src="cloud-core.js?v=20261231c"></script>
-    <script defer src="cloud-admin.js?v=20261231c"></script>
-    <script defer src="son-dakika.js?v=20261231c"></script>
+    <script defer src="config.js?v=20261231d"></script>
+    <script defer src="cloud-core.js?v=20261231d"></script>
+    <script defer src="cloud-admin.js?v=20261231d"></script>
+    <script defer src="son-dakika.js?v=20261231d"></script>
 
     <style>
 /* Becayiş Tablosunda Tarih Sütununu Genişletme */
@@ -325,6 +325,15 @@
         .wp-tag { display: inline-flex; align-items: center; padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 600; margin: 2px;}
         .wp-tag-auto { background: #dbeafe; color: #1e40af; border: 1px solid #bfdbfe; }
         .wp-tag-manual { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
+        .su-extra-row { display:flex; gap:4px; align-items:center; margin-top:4px; }
+        .su-extra-row select { flex:1; min-width:0; }
+        .su-extra-del { border:1px solid #fecaca; background:#fff; color:#dc2626; border-radius:6px; width:26px; height:26px; cursor:pointer; flex:none; }
+        .su-extra-add { margin-top:5px; border:1px dashed #7dd3fc; background:#f0f9ff; color:#0369a1; border-radius:6px; padding:3px 8px; font-size:0.72rem; font-weight:600; cursor:pointer; width:100%; }
+        .su-extra-add:hover { background:#e0f2fe; }
+        .su-multi-ic { color:#0ea5e9; font-size:0.7rem; margin-left:3px; }
+        .su-slot { display:flex; gap:4px; align-items:center; margin-top:3px; }
+        .su-slot select { flex:1; min-width:0; }
+        .su-slot-n { font-size:0.7rem; font-weight:700; color:#64748b; width:14px; flex:none; }
         .wp-row-head { grid-column: 1 / -1; display:flex; align-items:center; gap:8px; font-size:0.78rem; font-weight:700; color:#0369a1; margin-top:4px; }
         .wp-row-head::after { content:''; flex:1; border-top:1px dashed #7dd3fc; }
         .wp-row-head small { font-weight:500; color:#64748b; }
@@ -2498,6 +2507,8 @@ window.addEventListener('DOMContentLoaded', () => {
         // 1) Ad değişiklikleri: sorumlu/görev atamaları ve kayıtlı Joker sıraları yeni ada taşınır.
         (defs.renames && defs.renames.special || []).forEach(([from, to]) => {
             if (jokerConfig.owners && hasKey(jokerConfig.owners, from) && !hasKey(jokerConfig.owners, to)) { jokerConfig.owners[to] = jokerConfig.owners[from]; delete jokerConfig.owners[from]; }
+            const ox = jokerConfig.ownerExtras;
+            if (ox && hasKey(ox, from) && !hasKey(ox, to)) { ox[to] = ox[from]; delete ox[from]; }
             const ren = arr => arr.map(x => x === from ? to : x);
             scheduleJokerHierarchy = ren(Array.isArray(scheduleJokerHierarchy) ? scheduleJokerHierarchy : LEGACY_JOKER_HIERARCHY);
             history.forEach(h => { if (h && !Array.isArray(h)) h.jokerHierarchy = ren(Array.isArray(h.jokerHierarchy) ? h.jokerHierarchy : LEGACY_JOKER_HIERARCHY); });
@@ -2515,6 +2526,7 @@ window.addEventListener('DOMContentLoaded', () => {
         if (defs.masterList.length && !same(masterList, defs.masterList)) { masterList = defs.masterList.slice(); changed = true; }
         if (defs.specialUnits.length && !same(specialUnits, defs.specialUnits)) { specialUnits = defs.specialUnits.slice(); changed = true; }
         if (defs.workplaceUnits.length && !same(workplaceUnits, defs.workplaceUnits)) { workplaceUnits = defs.workplaceUnits.slice(); changed = true; }
+        if (Array.isArray(defs.multiOwnerUnits) && !same(multiOwnerUnits, defs.multiOwnerUnits)) { multiOwnerUnits = defs.multiOwnerUnits.slice(); changed = true; try { calculateJokerSchedule(); } catch (e) {} }
 
         // 3) Ekranları güncelle (sayfa yenilemeden)
         if (changed) {
@@ -2589,6 +2601,8 @@ function togglePlaceFridayRule(place, isChecked) {
 }
 
     let specialUnits = ["Pol-1", "Pol-2", "Pol-3", "MS Merkezi", "Servis Kıdemlisi", "Yoğun Bakım 1", "Yoğun Bakım 2", "Konsültan"];
+    // Admin Paneli → Özellikli Birimler'de "İki kişi yazılabilsin" açık birimler (Yoğun Bakım hariç; o zaten iki sorumlulu)
+    let multiOwnerUnits = [];
     let workplaceUnits = ["Servis", "Yoğun Bakım", "Pol-1", "Pol-2", "Pol-3", "MS Merkezi", "Uyku", "Anjio", "EMG", "EEG", "Servis Kıdemlisi", "Konsültan", "Radyoloji", "Kardiyoloji", "Dahiliye", "FTR", "Anestezi", "Psikiatri", "Çocuk Nöroloji"];
 let extraServisAssignments = {}; // { "2026-07-01": ["Ahmet Yılmaz","Ayşe Kaya"], ... }
 
@@ -2708,6 +2722,7 @@ let extraServisAssignments = {}; // { "2026-07-01": ["Ahmet Yılmaz","Ayşe Kaya
                 workplaceAssignments: clone((jokerConfig && jokerConfig.workplaceAssignments) || {}),
                 exportNotes: clone((jokerConfig && jokerConfig.exportNotes) || {}),
                 workplaceRows: clone((jokerConfig && jokerConfig.workplaceRows) || {}),
+                ownerExtras: clone((jokerConfig && jokerConfig.ownerExtras) || {}),
                 showServisCount: !(jokerConfig && jokerConfig.showServisCount === false)
             }
         };
@@ -3478,6 +3493,7 @@ function initFridayTooltips() {
         const owners = (jokerConfig && jokerConfig.owners) || {};
         const units = (Array.isArray(specialUnits) ? specialUnits : []).filter(u => u && u !== 'Refakatçi');
         units.forEach(unit => addTask(owners[unit], unit));
+        units.forEach(unit => { const g = /^Yoğun Bakım [12]$/.test(unit) ? 'Yoğun Bakım' : unit; if (g === unit || unit === 'Yoğun Bakım 1') ownerExtrasOf(g).forEach(n => addTask(n, unit)); });
         // Kurallar: (1) iki kişi de özellikli birimde (mesai) çalışmalı; (2) farklı yerde nöbet tutanlar önerilir;
         // (3) iki farklı yerde nöbet tutan kişi, diğerinin nöbet yerine bakılmaksızın önerilir;
         // (4) yoğun bakım çalışanları (Yoğun Bakım 1/2 sorumluları) diğer birim çalışanlarına önerilmez, yalnızca
@@ -3896,19 +3912,26 @@ if (actionVal === null) {
 
     if (unit === "Servis") {
         if (owners["Servis Kıdemlisi"]) auto.push(owners["Servis Kıdemlisi"]);
+        ownerExtrasOf("Servis Kıdemlisi").forEach(n => auto.push(n));
         if (owners["Konsültan"]) auto.push(owners["Konsültan"]);
+        ownerExtrasOf("Konsültan").forEach(n => auto.push(n));
         if (j1) auto.push(j1);
     } else if (unit === "Servis Kıdemlisi") {
         if (owners["Servis Kıdemlisi"]) auto.push(owners["Servis Kıdemlisi"]);
+        ownerExtrasOf(unit).forEach(n => auto.push(n));
     } else if (unit === "Konsültan") {
         if (owners["Konsültan"]) auto.push(owners["Konsültan"]);
+        ownerExtrasOf(unit).forEach(n => auto.push(n));
     } else if (unit === "Yoğun Bakım") {
         if (owners["Yoğun Bakım"]) auto.push(owners["Yoğun Bakım"]);   // tek "Yoğun Bakım" özellikli birimi kullanılıyorsa
         if (owners["Yoğun Bakım 1"]) auto.push(owners["Yoğun Bakım 1"]);
         if (owners["Yoğun Bakım 2"]) auto.push(owners["Yoğun Bakım 2"]);
+        ownerExtrasOf("Yoğun Bakım").forEach(n => auto.push(n));
     } else {
         if (owners[unit]) auto.push(owners[unit]);
+        ownerExtrasOf(unit).forEach(n => auto.push(n));
     }
+    auto = [...new Set(auto.filter(Boolean))];
 
     let manualRaw = (jokerConfig.workplaceAssignments && jokerConfig.workplaceAssignments[unit]) || [];
     let manual = manualRaw.filter(p => !auto.includes(p));
@@ -4333,6 +4356,9 @@ function addNewWorkplaceUnit() {
                     if (el) el.value = '';
                     if (jokerConfig.owners) jokerConfig.owners[r.unit] = '';
                     ownerChanged = true;
+                } else if (r.type === 'ownerx') {
+                    if (jokerConfig.ownerExtras && Array.isArray(jokerConfig.ownerExtras[r.unit])) jokerConfig.ownerExtras[r.unit] = jokerConfig.ownerExtras[r.unit].filter(n => n !== name);
+                    ownerChanged = true;
                 } else if (r.type === 'joker') {
                     const sel = document.getElementById('joker' + r.slot + 'Select');
                     if (sel) sel.value = '';
@@ -4366,7 +4392,9 @@ function addNewWorkplaceUnit() {
         names.forEach(name => {
             const roles = [];
             if (owners['Servis Kıdemlisi'] === name) roles.push({ type: 'owner', unit: 'Servis Kıdemlisi', label: 'Servis Kıdemlisi' });
+            else if (isUnitOwner('Servis Kıdemlisi', name)) roles.push({ type: 'ownerx', unit: 'Servis Kıdemlisi', label: 'Servis Kıdemlisi' });
             if (owners['Konsültan'] === name) roles.push({ type: 'owner', unit: 'Konsültan', label: 'Konsültan' });
+            else if (isUnitOwner('Konsültan', name)) roles.push({ type: 'ownerx', unit: 'Konsültan', label: 'Konsültan' });
             if (j1 && j1 === name) roles.push({ type: 'joker', slot: 1, label: '1. Joker' });
             const row = mk('div', 'roster-row' + (roles.length ? ' is-auto' : ''));
             const active = (typeof servisAktifSecimler !== 'undefined') && !!servisAktifSecimler[name];
@@ -5985,6 +6013,56 @@ function loadHistory(index) {
     // --- Dinamik Özellikli Birim Grid Render ---
 // Özellikli Birim Sorumluları Gridini Hazırlayan ve Boş Birim Uyarısı Veren Fonksiyon
 // Özellikli Birim Sorumluları Gridini Hazırlayan Fonksiyon (YB1 ve YB2 En Sona Alındı)
+// ---- Ek birim sorumluları: jokerConfig.ownerExtras = { birim: [ad] }
+// "İki kişi yazılabilsin" açık birimde ikinci sorumlu, Yoğun Bakım'da isteğe bağlı 3. kişi. Hiçbiri zorunlu değildir.
+// Kural: birimde sorumlulardan biri bile mesaideyse Joker gerekmez; hepsi izinli / nöbet ertesiyse birim boş sayılır.
+function unitCanMulti(u) { return u === 'Yoğun Bakım' || (Array.isArray(multiOwnerUnits) && multiOwnerUnits.includes(u)); }
+function ownerExtrasRaw(u) { const x = jokerConfig && jokerConfig.ownerExtras && jokerConfig.ownerExtras[u]; return Array.isArray(x) ? x : []; }
+function ownerExtrasOf(u) { return unitCanMulti(u) ? ownerExtrasRaw(u).filter(Boolean) : []; }
+// Birimin bütün sorumluları (asıl + ek). map verilmezse kayıtlı sorumlular kullanılır.
+function unitOwnersOf(unit, map) {
+    const m = map || (jokerConfig && jokerConfig.owners) || {};
+    const list = (unit === 'Yoğun Bakım') ? [m['Yoğun Bakım 1'], m['Yoğun Bakım 2']] : [m[unit]];
+    ownerExtrasOf(unit).forEach(n => list.push(n));
+    return [...new Set(list.filter(Boolean))];
+}
+function isUnitOwner(unit, name) { return !!name && unitOwnersOf(unit).includes(name); }
+function ownerChangedChain() { updateExclusion(); calculateJokerSchedule(); saveData(); renderWorkplaceGrid(); renderSpecialUnitsGrid(); }
+function addOwnerExtra(u) {
+    if (!unitCanMulti(u)) return;
+    jokerConfig.ownerExtras = jokerConfig.ownerExtras || {};
+    const a = ownerExtrasRaw(u).slice();
+    if (a.length >= 1) return;
+    a.push('');
+    jokerConfig.ownerExtras[u] = a;
+    renderSpecialUnitsGrid();
+    const el = document.querySelector('#specialUnitsGrid .su-extra[data-group="' + u.replace(/"/g, '\\"') + '"]');
+    if (el) { el.focus(); try { if (el.showPicker) el.showPicker(); } catch (e) {} }
+}
+function setOwnerExtra(u, i, val) {
+    jokerConfig.ownerExtras = jokerConfig.ownerExtras || {};
+    const a = ownerExtrasRaw(u).slice(); a[i] = val || '';
+    jokerConfig.ownerExtras[u] = a;
+    ownerChangedChain();
+}
+function removeOwnerExtra(u, i) {
+    jokerConfig.ownerExtras = jokerConfig.ownerExtras || {};
+    const a = ownerExtrasRaw(u).slice(); a.splice(i, 1);
+    if (a.length) jokerConfig.ownerExtras[u] = a; else delete jokerConfig.ownerExtras[u];
+    ownerChangedChain();
+}
+function ownerExtraHtml(group, dataUnit, addLabel, canAdd, slotNo) {
+    const extras = ownerExtrasRaw(group);
+    let h = '';
+    extras.forEach((name, i) => {
+        const sid = 'ownerx_' + group.replace(/\s+/g, '_') + '_' + i;
+        h += `<div class="su-extra-row">${slotNo ? `<span class="su-slot-n">${slotNo + i}.</span>` : ''}<select id="${sid}" class="joker-select su-select su-extra" data-assignment-type="unit" data-unit="${escHtml(dataUnit)}" data-group="${escHtml(group)}" aria-label="${escHtml(group)} ek sorumlu" onchange="setOwnerExtra('${jsq(group)}', ${i}, this.value)">${name ? `<option value="${escHtml(name)}" selected>${escHtml(name)}</option>` : ''}</select>` +
+            `<button type="button" class="su-extra-del" title="Ek sorumluyu kaldır" onclick="removeOwnerExtra('${jsq(group)}', ${i})"><i class="fas fa-times"></i></button></div>`;
+    });
+    if (!extras.length && canAdd) h += `<button type="button" class="su-extra-add" onclick="addOwnerExtra('${jsq(group)}')"><i class="fas fa-user-plus"></i> ${addLabel}</button>`;
+    return h;
+}
+
 function renderSpecialUnitsGrid() {
     const grid = document.getElementById('specialUnitsGrid');
     if(!grid) return;
@@ -6000,26 +6078,33 @@ function renderSpecialUnitsGrid() {
         if (!customOrder.includes(u)) customOrder.push(u);
     });
     
-    // YB 1 ve YB 2'yi listenin en sonuna zorla
-    if (specialUnits.includes("Yoğun Bakım 1")) customOrder.push("Yoğun Bakım 1");
-    if (specialUnits.includes("Yoğun Bakım 2")) customOrder.push("Yoğun Bakım 2");
-
     let emptyOwners = [];
+    const ownerSel = u => `<select id="${'owner_' + u.replace(/\s+/g, '_')}" class="joker-select su-select" data-assignment-type="unit" data-unit="${escHtml(u)}" onchange="updateExclusion(); calculateJokerSchedule(); saveData(); renderWorkplaceGrid(); renderSpecialUnitsGrid();"></select>`;
+    const ownerVal = u => (jokerConfig.owners ? jokerConfig.owners[u] : "") || "";
 
     customOrder.forEach(u => {
-        const safeId = 'owner_' + u.replace(/\s+/g, '_');
-        const savedValue = jokerConfig.owners ? jokerConfig.owners[u] : "";
-
-        if (!savedValue) {
-            emptyOwners.push(u);
-        }
-
+        const savedValue = ownerVal(u);
+        if (!savedValue) emptyOwners.push(u);
+        const multi = unitCanMulti(u);
         const div = document.createElement('div');
-        div.className = 'su-card';
-        div.innerHTML = `<label class="su-label" title="${escHtml(u)}">${escHtml(u)}</label>
-            <select id="${safeId}" class="joker-select su-select" data-assignment-type="unit" data-unit="${escHtml(u)}" onchange="updateExclusion(); calculateJokerSchedule(); saveData(); renderWorkplaceGrid(); renderSpecialUnitsGrid();"></select>`;
+        div.className = 'su-card' + (multi ? ' su-multi' : '');
+        div.innerHTML = `<label class="su-label" title="${escHtml(u)}">${escHtml(u)}${multi ? ' <i class="fas fa-user-friends su-multi-ic" title="İki kişi yazılabilir"></i>' : ''}</label>
+            ${ownerSel(u)}${multi ? ownerExtraHtml(u, u, 'İkinci kişi eklensin mi?', !!savedValue) : ''}`;
         grid.appendChild(div);
     });
+
+    // Yoğun Bakım: tek kart, iki sorumlu zorunlu; ikisi seçilince isteğe bağlı 3. kişi
+    if (specialUnits.includes("Yoğun Bakım 1") || specialUnits.includes("Yoğun Bakım 2")) {
+        const y1 = ownerVal("Yoğun Bakım 1"), y2 = ownerVal("Yoğun Bakım 2");
+        if (!y1 || !y2) emptyOwners.push("Yoğun Bakım");
+        const div = document.createElement('div');
+        div.className = 'su-card su-multi su-yb';
+        div.innerHTML = `<label class="su-label" title="Yoğun Bakım: iki sorumlu seçilmeli">Yoğun Bakım <i class="fas fa-user-friends su-multi-ic" title="İki sorumlu zorunlu, üçüncü isteğe bağlı"></i></label>
+            <div class="su-slot"><span class="su-slot-n">1.</span>${ownerSel("Yoğun Bakım 1")}</div>
+            <div class="su-slot"><span class="su-slot-n">2.</span>${ownerSel("Yoğun Bakım 2")}</div>
+            ${ownerExtraHtml("Yoğun Bakım", "Yoğun Bakım", '3. kişi eklensin mi?', !!(y1 && y2), 3)}`;
+        grid.appendChild(div);
+    }
 
     populateJokerDropdowns();
     renderEmptyOwnerWarning(emptyOwners);
@@ -6041,7 +6126,7 @@ function renderEmptyOwnerWarning(emptyList) {
         box.style.marginBottom = '20px';
         box.style.fontSize = '0.9rem';
         
-        const listItems = emptyList.map(u => `<li><strong>${u}</strong> sorumlusu seçilmedi</li>`).join('');
+        const listItems = emptyList.map(u => u === 'Yoğun Bakım' ? `<li><strong>Yoğun Bakım</strong> için iki sorumlu seçilmeli</li>` : `<li><strong>${u}</strong> sorumlusu seçilmedi</li>`).join('');
         box.innerHTML = `<div style="font-weight:bold; margin-bottom:5px;"><i class="fas fa-info-circle"></i> Sorumlu Ataması Eksik Birimler:</div><ul style="margin:5px 0 0 20px; padding:0;">${listItems}</ul>`;
     } else {
         box.style.display = 'none';
@@ -6092,6 +6177,7 @@ function addSpecialUnit() {
 function deleteSpecialUnit(name) {
     specialUnits = specialUnits.filter(u => u !== name);
     if(jokerConfig.owners[name]) delete jokerConfig.owners[name];
+    if (jokerConfig.ownerExtras && jokerConfig.ownerExtras[name]) delete jokerConfig.ownerExtras[name];
 
     // Görev Yerlerinden de otomatik sil
     workplaceUnits = workplaceUnits.filter(u => u !== name);
@@ -6158,6 +6244,9 @@ function deleteSpecialUnit(name) {
             const el = document.getElementById('owner_' + unit.replace(/\s+/g, '_'));
             if (el) controls.push({ el, type: 'unit', unit, enabled: true });
         });
+        document.querySelectorAll('#specialUnitsGrid .su-extra').forEach(el => {
+            controls.push({ el, type: 'unit', unit: el.dataset.unit || '', enabled: true });
+        });
 
         document.querySelectorAll('.workplace-person-select').forEach(el => {
             controls.push({ el, type: 'unit', unit: el.dataset.unit || '', enabled: true });
@@ -6218,9 +6307,11 @@ function deleteSpecialUnit(name) {
                     if (record.name !== name || record.control === el) return false;
                     // Aynı birimin sorumlusu ile aynı birimde çalışan kişi aynı kişi olabilir.
                     // Ancak o kişi başka bir birime veya Joker alanına seçilemez.
+                    // Aynı birimin iki sorumlu kutusunda aynı kişi olamaz.
+                    const bothOwnerPickers = !!(record.control && record.control.classList.contains('su-select') && el.classList.contains('su-select'));
                     const sameUnitOwnerAndTeam = !isManualWorkplacePicker &&
                         control.type === 'unit' && record.type === 'unit' &&
-                        record.unit === control.unit;
+                        record.unit === control.unit && !bothOwnerPickers;
                     return !sameUnitOwnerAndTeam;
                 });
             });
@@ -6763,8 +6854,8 @@ function getAsistanGunlukDurum(name, tarihStr) {
 
     // 4. Özel Unvanlar
     const owners = (typeof jokerConfig !== 'undefined' && jokerConfig.owners) ? jokerConfig.owners : {};
-    if (owners["Servis Kıdemlisi"] === name) return "Servis Kıdemlisi";
-    if (owners["Konsültan"] === name) return "Konsültan";
+    if (owners["Servis Kıdemlisi"] === name || isUnitOwner("Servis Kıdemlisi", name)) return "Servis Kıdemlisi";
+    if (owners["Konsültan"] === name || isUnitOwner("Konsültan", name)) return "Konsültan";
 
     // 5. 2. Asistanlar Sayfasındaki Görev Yeri
     let servisteMi = false;
@@ -6950,7 +7041,7 @@ function guncelleServisAktifAsistanListesi() {
     const owners = jokerConfig.owners || {};
     const jokerRolleri = getServisAktifJokerRolMap();
     const jokerNames = new Set(Object.keys(jokerRolleri));
-    const specialNames = new Set([owners["Konsültan"], owners["Servis Kıdemlisi"], ...jokerNames].filter(Boolean));
+    const specialNames = new Set([...unitOwnersOf("Konsültan"), ...unitOwnersOf("Servis Kıdemlisi"), ...jokerNames].filter(Boolean));
     const adaySet = new Set(servisAdaylari);
     let selectionChanged = false;
 
@@ -7150,16 +7241,20 @@ function hesaplaVeGuncelleServisAktifSayilari() {
                         let d = docs.find(x => x.name === name); if(d && d.avail[today.str] && Object.values(d.avail[today.str]).includes('permit')) { rowData.isResting[jid]=true; rowData.assignments[jid]="İzinli"; }
                     });
                     let permitNeeds = [], restingNeeds = [];
+                    // Birim, sorumlularının (asıl + ek) hepsi izinli / nöbet ertesi ise Joker ister; biri bile mesaideyse istemez.
+                    const absKind = n => { const dd = docs.find(d => d.name === n); if (dd && dd.avail[today.str] && Object.values(dd.avail[today.str]).includes('permit')) return 'permit'; return resting.includes(n) ? 'rest' : ''; };
                     for(let unit in owners) {
                         if (unit === "Yoğun Bakım 1" || unit === "Yoğun Bakım 2") continue;
-                        let oName = owners[unit]; if(!oName) continue;
-                        let oDoc = docs.find(d => d.name === oName);
-                        if(oDoc && oDoc.avail[today.str] && Object.values(oDoc.avail[today.str]).includes('permit')) permitNeeds.push(unit); else if(resting.includes(oName)) restingNeeds.push(unit);
+                        const ol = unitOwnersOf(unit, owners); if (!ol.length) continue;
+                        const ks = ol.map(absKind);
+                        if (ks.some(k => !k)) continue;
+                        if (ks.includes('permit')) permitNeeds.push(unit); else restingNeeds.push(unit);
                     }
+                    const ybExtrasAbsent = ownerExtrasOf("Yoğun Bakım").every(n => !!absKind(n));
                     const yb1 = owners["Yoğun Bakım 1"], yb2 = owners["Yoğun Bakım 2"];
                     const isYB1Absent = yb1 && (resting.includes(yb1) || (docs.find(d => d.name === yb1)?.avail[today.str] && Object.values(docs.find(d => d.name === yb1).avail[today.str]).includes('permit')));
                     const isYB2Absent = yb2 && (resting.includes(yb2) || (docs.find(d => d.name === yb2)?.avail[today.str] && Object.values(docs.find(d => d.name === yb2).avail[today.str]).includes('permit')));
-                    if(isYB1Absent && isYB2Absent) { restingNeeds.push("Yoğun Bakım"); }
+                    if(isYB1Absent && isYB2Absent && ybExtrasAbsent) { restingNeeds.push("Yoğun Bakım"); }
                     
                     if(j5e && isValidJokerName(j5) && !rowData.isResting[5] && !rowData.isPermit[5]) { let hp = hierarchy.slice().reverse().find(u => permitNeeds.includes(u)); if(hp) { rowData.assignments[5]=hp; permitNeeds=permitNeeds.filter(u=>u!==hp); } }
                     
@@ -7207,11 +7302,11 @@ function hesaplaVeGuncelleServisAktifSayilari() {
             if(row.isW) return;
             let resting = [];
             if(i > 0) { [...activePlaces, "Refakatçi"].forEach(p => { if(schedule[i-1].assign[p]) resting.push(schedule[i-1].assign[p].name); }); } else { for(let p in prevVals.d1) resting.push(prevVals.d1[p]); }
+            const absentOn = n => { const dd = docs.find(d => d.name === n); return resting.includes(n) || !!(dd && dd.avail[dates[i].str] && Object.values(dd.avail[dates[i].str]).includes('permit')); };
             for(let unit in owners) {
                 if (unit === "Yoğun Bakım 1" || unit === "Yoğun Bakım 2") continue;
-                let oName = owners[unit]; if(!oName) continue;
-                let oDoc = docs.find(d => d.name === oName);
-                let isAbsent = (oDoc && oDoc.avail[dates[i].str] && Object.values(oDoc.avail[dates[i].str]).includes('permit')) || resting.includes(oName);
+                const ol = unitOwnersOf(unit, owners); if (!ol.length) continue;
+                let isAbsent = ol.every(absentOn);   // ek sorumlu varsa biri yeterli
                 if(isAbsent) {
                     let isCovered = false;
                     for(let jid in row.assignments) { if(row.assignments[jid] === unit) isCovered = true; }
@@ -7223,7 +7318,7 @@ function hesaplaVeGuncelleServisAktifSayilari() {
             const ybA = owners["Yoğun Bakım 1"], ybB = owners["Yoğun Bakım 2"];
             if (ybA && ybB) {
                 const ybAbsent = n => { const dd = docs.find(d => d.name === n); return resting.includes(n) || !!(dd && dd.avail[dates[i].str] && Object.values(dd.avail[dates[i].str]).includes('permit')); };
-                if (ybAbsent(ybA) && ybAbsent(ybB)) {
+                if (ybAbsent(ybA) && ybAbsent(ybB) && ownerExtrasOf("Yoğun Bakım").every(ybAbsent)) {
                     let ybCovered = false;
                     for(let jid in row.assignments) { if(row.assignments[jid] === "Yoğun Bakım") ybCovered = true; }
                     if(!ybCovered) jokerWarnings.push(`<strong>${row.dateDisplay}</strong>: Yoğun Bakım boş.`);
@@ -7313,7 +7408,14 @@ displayJokerWarnings(jokerWarnings);
                 if (assign === "Nöbet Ertesi" && !row.isResting[jid]) errors.push(`<strong>${row.dateDisplay}</strong>: ${jName} (${jokerLabel(jid)}) bugün nöbet ertesi olmadığı halde 'Nöbet Ertesi' seçildi.`);
                 if(assign !== "İzinli" && (isJResting || isJPermit) && assign !== "Nöbet Ertesi") errors.push(`<strong>${row.dateDisplay}</strong>: ${jName} (${jokerLabel(jid)}) ${isJResting?'nöbet ertesi':'izinli'} olduğu halde görev atandı.`);
                 if(!["Yoğun Bakım","Servis","İzinli","Nöbet Ertesi"].includes(assign)) {
-                    const ownerName = owners[assign];
+                    // Ek sorumlusu olan birimde mesaide olan ilk sorumlu dikkate alınır
+                    const ownerList = unitOwnersOf(assign, owners);
+                    const ownerName = ownerList.find(n => {
+                        const od = docs.find(d => d.name === n);
+                        const rest = resting.includes(n), perm = od && od.avail[dates[i].str] && Object.values(od.avail[dates[i].str]).includes('permit');
+                        const away = jokerAllIds().some(k => k != jid && jNames[k] === n && !["", " ", "-", "İzinli", "Nöbet Ertesi", assign].includes(row.assignments[k] || ""));
+                        return !rest && !perm && !away && n !== jName;
+                    }) || ownerList[0];
                     if(ownerName) {
                         const ownerDoc = docs.find(d => d.name === ownerName);
                         const isOwnerResting = resting.includes(ownerName);
@@ -7422,12 +7524,13 @@ displayJokerWarnings(jokerWarnings);
         const allP = [...activePlaces]; if(refakatciMode) allP.push("Refakatçi");
         let html = `<div class="summary-col"><h4><i class="fas fa-hospital-user"></i> Birim Sorumluları</h4>`;
         
+        const shownGroups = new Set();
         specialUnits.forEach(u => {
-            const val = jokerConfig.owners[u];
-            if(val) {
-                 let label = u === "Yoğun Bakım 1" || u === "Yoğun Bakım 2" ? "Yoğun Bakım" : u;
-                 html += `<div class="summary-item-line"><span class="summary-item-label">${label}:</span><span class="summary-item-val">${val}</span></div>`;
-            }
+            const g = (u === "Yoğun Bakım 1" || u === "Yoğun Bakım 2") ? "Yoğun Bakım" : u;
+            if (shownGroups.has(g)) return;
+            shownGroups.add(g);
+            const list = unitOwnersOf(g);
+            if (list.length) html += `<div class="summary-item-line"><span class="summary-item-label">${escHtml(g)}:</span><span class="summary-item-val">${list.map(escHtml).join(', ')}</span></div>`;
         });
 
         html += `</div><div class="summary-col"><h4><i class="fas fa-user-shield"></i> Joker Asistanlar</h4>`;
@@ -8353,10 +8456,10 @@ function exportWorkplacesPNG() {
         if (!Array.isArray(jokerSchedule) || !jokerSchedule.length || !Array.isArray(schedule) || !schedule.length || !Array.isArray(dates)) return out;
         const g = id => document.getElementById(id);
         const ownerOf = u => { const el = g('owner_' + u.replace(/\s+/g, '_')); return el ? el.value : ''; };
-        const ybs = [...new Set([ownerOf('Yoğun Bakım 1'), ownerOf('Yoğun Bakım 2')].filter(Boolean))];
+        const ybs = [...new Set([ownerOf('Yoğun Bakım 1'), ownerOf('Yoğun Bakım 2'), ...ownerExtrasOf('Yoğun Bakım')].filter(Boolean))];
         const otherUnits = (Array.isArray(specialUnits) ? specialUnits : [])
             .filter(u => u !== 'Yoğun Bakım 1' && u !== 'Yoğun Bakım 2')
-            .map(u => ({ u, owner: ownerOf(u) })).filter(x => x.owner);
+            .map(u => ({ u, owner: ownerOf(u), all: [...new Set([ownerOf(u), ...ownerExtrasOf(u)].filter(Boolean))] })).filter(x => x.all.length);
         if (!ybs.length && !otherUnits.length) return out;
         const slots = jokerAllIds().map(id => {
             const sel = g('joker' + id + 'Select'), tg = g('joker' + id + 'Toggle');
@@ -8397,8 +8500,18 @@ function exportWorkplacesPNG() {
             }
 
             // Diğer özellikli birimler
-            otherUnits.forEach(({ u, owner }) => {
+            otherUnits.forEach(({ u, owner, all }) => {
                 if (assigned.includes(u)) return;   // birime bir Joker yazılmış
+                if (all.length > 1 || !owner) {
+                    // Ek sorumlulu birim: biri bile mesaideyse birim dolu
+                    const info = all.map(n => ({ n, st: status(n), j: jokerAway(n, u) }));
+                    if (info.some(x => !x.st && !x.j)) return;
+                    if (!info.some(x => x.j && !x.st)) return;   // hepsi izin / nöbet ertesi: Kritik Joker Uyarıları'nda
+                    const parts = info.filter(x => x.j && !x.st).map(x => `<strong>${e(x.n)}</strong> ${label(x.j.id)} olarak <strong>${e(x.j.place)}</strong> alanında çalışıyor`)
+                        .concat(info.filter(x => x.st).map(x => `<strong>${e(x.n)}</strong> ${x.st}`));
+                    out.push(`<strong>${row.dateDisplay}</strong>: ${parts.join(', ')}; bu yüzden ${row.dateDisplay} günü ${e(u)} boş kaldı.`);
+                    return;
+                }
                 if (status(owner)) return;          // izin / nöbet ertesi: Kritik Joker Uyarıları'nda zaten gösterilir
                 const j = jokerAway(owner, u); if (!j) return;
                 out.push(`<strong>${row.dateDisplay}</strong>: <strong>${e(owner)}</strong> (${e(u)} sorumlusu) ${label(j.id)} olarak <strong>${e(j.place)}</strong> alanında çalışıyor; bu yüzden ${row.dateDisplay} günü ${e(u)} boş kaldı.`);
@@ -8421,6 +8534,7 @@ function exportWorkplacesPNG() {
             const key = /^Yoğun Bakım( [12])?$/.test(u) ? 'Yoğun Bakım' : u;
             let x = units.find(y => y.key === key); if (!x) { x = { key, people: [] }; units.push(x); }
             peopleOf(u).forEach(n => { if (!x.people.includes(n)) x.people.push(n); });
+            ownerExtrasOf(key).forEach(n => { if (!x.people.includes(n)) x.people.push(n); });
         });
         if (!units.length) return out;
         const slots = jokerAllIds().map(id => {

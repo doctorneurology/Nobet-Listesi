@@ -60,6 +60,9 @@
       if (u.system_key === YB_KEY) { specialUnits.push(u.name + ' 1', u.name + ' 2'); } else specialUnits.push(u.name);
     });
     var workplaceUnits = wp.filter(function (u) { return u.is_active; }).map(function (u) { return u.name; });
+    // "İki kişi yazılabilsin" açık özellikli birimler (Yoğun Bakım zaten iki sorumlulu; listeye girmez)
+    var multiIds = (d.unit_options && Array.isArray(d.unit_options.multi)) ? d.unit_options.multi : [];
+    var multiOwnerUnits = su.filter(function (u) { return u.is_active && u.system_key !== YB_KEY && multiIds.indexOf(u.id) >= 0; }).map(function (u) { return u.name; });
     // Onaylı Joker sırası: kimlik listesi → aktif birim adları; listede olmayan aktif birimler sona eklenir.
     var order = (d.joker_priority && Array.isArray(d.joker_priority.order)) ? d.joker_priority.order : [];
     var byId = {}; su.forEach(function (u) { byId[u.id] = u; });
@@ -74,7 +77,7 @@
       if (it.table === 'special_units') { push(specialUnits); push(hierarchy); if (it.alsoWork) push(workplaceUnits); }
       if (it.table === 'work_places') push(workplaceUnits);
     });
-    return { masterList: masterList, specialUnits: specialUnits, workplaceUnits: workplaceUnits, jokerHierarchy: hierarchy, inactiveNames: inactiveNames };
+    return { masterList: masterList, specialUnits: specialUnits, workplaceUnits: workplaceUnits, jokerHierarchy: hierarchy, inactiveNames: inactiveNames, multiOwnerUnits: multiOwnerUnits };
   }
 
   // ------------------------------------------------------------------ uygulama ekranları / kod ↔ Supabase eşleştirme
@@ -330,7 +333,8 @@
       assistants: (d.assistants || []).map(function (a) { return { id: a.id, full_name: a.full_name, sort_order: a.sort_order, is_active: a.is_active }; }),
       special_units: (d.special_units || []).map(function (u) { return { id: u.id, name: u.name, sort_order: u.sort_order, is_active: u.is_active, system_key: u.system_key }; }),
       work_places: (d.work_places || []).map(function (u) { return { id: u.id, name: u.name, sort_order: u.sort_order, is_active: u.is_active, system_key: u.system_key }; }),
-      joker_priority: d.joker_priority || null
+      joker_priority: d.joker_priority || null,
+      unit_options: d.unit_options || null
     };
   }
 
@@ -350,7 +354,8 @@
         c.from('app_settings').select('*').eq('key', 'duty_targets').maybeSingle(),
         // "Kod İste" talepleri: son 7 gün (okunamazsa yok sayılır)
         c.from('code_requests').select('id,assistant_id,short_no,status,cancel_reason,has_device,created_at,code_issued_at,code_expires_at,code_delivered,completed_at,cancelled_at')
-          .gt('created_at', new Date(Date.now() - 7 * 864e5).toISOString()).order('created_at', { ascending: false }).limit(50)
+          .gt('created_at', new Date(Date.now() - 7 * 864e5).toISOString()).order('created_at', { ascending: false }).limit(50),
+        c.from('app_settings').select('*').eq('key', 'unit_options').maybeSingle()
       ]);
       var err = r.slice(0, 8).find(function (x) { return x.error; });
       if (err) throw err.error;
@@ -363,6 +368,7 @@
         app_rules: r[5].data ? r[5].data.value : null, app_rules_row: r[5].data || null,
         seniority: r[6].data ? r[6].data.value : null, seniority_row: r[6].data || null,
         duty_targets: r[7].data ? r[7].data.value : null, duty_targets_row: r[7].data || null,
+        unit_options: r[9] && r[9].data ? r[9].data.value : null, unit_options_row: r[9] && r[9].data || null,
         code_requests: r[8].data || []
       };
       S.defs = d;
@@ -3199,7 +3205,7 @@
   function pcExportData() {
     var v = S.pc.value, cols = pcColumns(v), list = pcAssistants();
     return {
-      title: 'Görev Yerleri ve Süresi', date: C.fmtDate(new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString()),
+      title: 'Görev Yeri ve Süre Sayacı', date: C.fmtDate(new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString()),
       cols: cols.map(function (c) { return c.name; }),
       rows: list.map(function (a) {
         var t = pcTenure(v.start[a.id]);
@@ -3370,7 +3376,7 @@
 
   function openPlaceCounter() {
     ensureModal('ncPlaceCounterModal', '<div class="modal-content nc-pc-modal">' +
-      '<div class="modal-header"><h2><i class="fas fa-table" style="color:#0ea5e9"></i> Görev Yerleri ve Süresi</h2><span class="close-modal" onclick="NobetCloud.close(\'ncPlaceCounterModal\')">&times;</span></div>' +
+      '<div class="modal-header"><h2><i class="fas fa-table" style="color:#0ea5e9"></i> Görev Yeri ve Süre Sayacı</h2><span class="close-modal" onclick="NobetCloud.close(\'ncPlaceCounterModal\')">&times;</span></div>' +
       '<div id="ncPcBody"><div class="nc-empty"><i class="fas fa-spinner fa-spin"></i> Yükleniyor…</div></div></div>');
     $('ncPlaceCounterModal').style.zIndex = 4000; // Admin Paneli'nin üstünde açılır
     S.pcView = 'table';
@@ -3786,7 +3792,7 @@
     // Asistan listesi (aktif ve pasif tek listede, ekleme kutusu içinde) ve yanında Kıdem Düzenle
     h += '<div class="nc-toolbar"><button class="btn btn-dark" onclick="NobetCloud.toggleAsList()"><i class="fas ' + (S.showAsList ? 'fa-chevron-up' : 'fa-chevron-down') + '"></i> Asistan Listesi <span class="nc-count" style="background:#fff;color:#0f172a">' + list.length + '</span></button>' +
       '<button class="btn btn-dark" onclick="NobetCloud.toggleSeniority()"><i class="fas ' + (S.showSeniority ? 'fa-chevron-up' : 'fa-sort-amount-down') + '"></i> Kıdem Düzenle</button>' +
-      '<button class="btn" style="background:#0ea5e9;color:#fff" onclick="NobetCloud.openPlaceCounter()" title="Her asistanın hangi görev yerinde kaç ay çalıştığı ve kaç aylık olduğu"><i class="fas fa-table"></i> Görev Yerleri ve Süresi</button>' +
+      '<button class="btn" style="background:#0ea5e9;color:#fff" onclick="NobetCloud.openPlaceCounter()" title="Her asistanın hangi görev yerinde kaç ay çalıştığı ve kaç aylık olduğu"><i class="fas fa-table"></i> Görev Yeri ve Süre Sayacı</button>' +
       '<button class="btn" style="background:#db2777;color:#fff" onclick="NobetCloud.openMilk()" title="Süt izninde olan asistanlar ve mesaiden çıkış saatleri"><i class="fas fa-baby"></i> Süt İzni</button>' +
       '<button class="btn" style="background:#0f766e;color:#fff" onclick="NobetCloud.openIcap()" title="Haftalık icapçı öğretim üyesi listesi; nöbet çıktılarındaki İcapçı Öğretim Üyesi sütunu"><i class="fas fa-user-tie"></i> İcapçı Öğretim Üyesi</button></div>';
     if (S.showSeniority) h += '<div class="nc-subbox" style="margin-bottom:10px"><h3 class="nc-h3" style="margin-top:0">Kıdem Sırası</h3>' + renderSeniority() + '</div>';
@@ -4319,12 +4325,40 @@
         '<button ' + (i === n - 1 ? 'disabled' : '') + ' onclick="NobetCloud.move(\'' + table + '\',\'' + u.id + '\',1)"><i class="fas fa-chevron-down"></i></button></span>' : '') +
       '<span class="nc-name">' + esc(u.name) + (linked && !u.system_key ? ' <i class="fas fa-link nc-lock" title="Özellikli Birimlerden gelir; adı ve silinmesi Özellikli Birimler sekmesinden yönetilir"></i>' : sys ? ' <i class="fas fa-lock nc-lock" title="Algoritmada özel kuralı olan birim; adı değiştirilemez ve silinemez"></i>' : '') + '</span>' +
       (act ? '' : '<span class="nc-badge gray">Pasif</span>') +
+      (table === 'special_units' && act && u.system_key !== YB_KEY ? unitMultiBtn(u) : '') +
       '<span class="nc-actions">' +
       (sys ? '' : '<button title="Adını değiştir" onclick="NobetCloud.renameUnit(\'' + table + '\',\'' + u.id + '\')"><i class="fas fa-pen"></i></button>') +
       (act ? '<button title="Pasife al" class="warn" onclick="NobetCloud.toggleUnit(\'' + table + '\',\'' + u.id + '\',false)"><i class="fas fa-eye-slash"></i></button>'
            : '<button title="Aktifleştir" class="ok" onclick="NobetCloud.toggleUnit(\'' + table + '\',\'' + u.id + '\',true)"><i class="fas fa-eye"></i></button>') +
       (sys ? '' : '<button title="Sil" class="danger" onclick="NobetCloud.deleteUnit(\'' + table + '\',\'' + u.id + '\')"><i class="fas fa-trash"></i></button>') +
       '</span></div>';
+  }
+  // ---- "İki kişi yazılabilsin" (app_settings 'unit_options' = { multi: [özellikli birim kimliği...] })
+  // Açıksa 3. Çalışma Yerleri'nde bu birime ikinci sorumlu eklenebilir (zorunlu değil). Joker yalnızca sorumluların hepsi yoksa gerekir.
+  function unitMulti(id) { var o = S.defs && S.defs.unit_options; return !!(o && Array.isArray(o.multi) && o.multi.indexOf(id) >= 0); }
+  function unitMultiBtn(u) {
+    var on = unitMulti(u.id);
+    return '<button type="button" class="nc-multi' + (on ? ' on' : '') + '" data-id="' + esc(u.id) + '" onclick="NobetCloud.toggleUnitMulti(this.getAttribute(\'data-id\'))" title="' +
+      (on ? 'Açık: bu birime 3. Çalışma Yerleri\'nde bir ya da iki sorumlu yazılabilir. Kapatmak için tıklayın.' : 'Kapalı: bu birime tek sorumlu yazılır. İki kişi yazılabilsin diye açmak için tıklayın.') +
+      '"><i class="fas ' + (on ? 'fa-user-friends' : 'fa-user') + '"></i> İki kişi yazılabilsin' + (on ? ' <b>Açık</b>' : '') + '</button>';
+  }
+  async function toggleUnitMulti(id) {
+    var u = findUnit('special_units', id); if (!u) return;
+    var row = S.defs.unit_options_row, cur = (S.defs.unit_options && Array.isArray(S.defs.unit_options.multi)) ? S.defs.unit_options.multi.slice() : [];
+    var on = cur.indexOf(id) < 0;
+    var go = async function () {
+      var multi = on ? cur.concat([id]) : cur.filter(function (x) { return x !== id; });
+      var value = Object.assign({}, S.defs.unit_options || {}, { multi: multi });
+      var c = C.getClient();
+      var r = row ? await c.from('app_settings').update({ value: value }).eq('key', 'unit_options').eq('version', row.version).select()
+                  : await c.from('app_settings').insert({ key: 'unit_options', value: value }).select();
+      if (r.error || !r.data || !r.data.length) { alertBox('Kaydedilemedi', r.error ? C.friendlyError(r.error) : 'Ayar başka bir oturumda değişti; güncel hâli yüklendi, tekrar deneyin.'); return fetchDefinitions(); }
+      toast(u.name + ': iki kişi yazılabilsin ' + (on ? 'açıldı' : 'kapatıldı'), 'ok');
+      await fetchDefinitions();
+    };
+    if (on) return go();
+    C.dialog({ title: 'İki kişi seçeneği kapatılsın mı?', message: u.name + ' için ikinci sorumlu yazılamayacak. 3. Çalışma Yerleri\'nde yazılmış ikinci sorumlu varsa listelerde ve Joker hesabında dikkate alınmaz (kayıt silinmez; seçeneği tekrar açınca geri gelir).', okText: 'Kapat', cancelText: 'Vazgeç' })
+      .then(function (ok) { if (ok) go(); });
   }
   function findUnit(table, id) { return (S.defs[table] || []).find(function (u) { return u.id === id; }); }
   function unitNameClean(s) { return String(s || '').trim().replace(/\s+/g, ' ').slice(0, 60); }
@@ -5383,6 +5417,8 @@
       '.nc-pc-table thead .nc-pc-name{z-index:3;background:#f1f5f9}.nc-pc-table tbody tr:hover td,.nc-pc-table tbody tr:hover .nc-pc-name{background:#f8fafc}',
       '.nc-pc-nm{display:inline}.nc-pc-ten{position:relative;display:table;color:#dc2626;font-style:italic;font-weight:400;font-size:.74rem;cursor:pointer;line-height:1.2}',
       '.nc-pc-ten.empty{color:#94a3b8}.nc-pc-ten:hover{text-decoration:underline}button.nc-pc-ten{background:none;border:0;padding:2px 0;margin:0;text-align:left;font-family:inherit;min-height:22px}',
+      '.nc-multi{border:1px solid #cbd5e1;background:#fff;color:#64748b;border-radius:999px;padding:3px 10px;font-size:.74rem;font-weight:600;cursor:pointer;margin-left:6px;white-space:nowrap}.nc-multi:hover{border-color:#0ea5e9;color:#0369a1}',
+      '.nc-multi.on{background:#e0f2fe;border-color:#0ea5e9;color:#0369a1}.nc-multi.on b{color:#0369a1}',
       '.nc-dp-bar{display:flex;gap:6px;align-items:center;margin-bottom:8px}.nc-dp-sel{flex:1;min-width:0;padding:6px 8px}.nc-dp-grid{gap:4px}',
       '.nc-dp-day{border:1px solid #e2e8f0;background:#fff;border-radius:8px;min-height:40px;font:inherit;font-weight:700;cursor:pointer;color:#0f172a}.nc-dp-day:hover{border-color:var(--primary)}',
       '.nc-dp-day.today{border-color:#0ea5e9;color:#0369a1}.nc-dp-day.sel{background:var(--primary);border-color:var(--primary);color:#fff}',
@@ -5543,7 +5579,7 @@
     _previewImport: function (rows, opts) { var old = S.msg.rows; S.msg.rows = rows; try { return planCalendarImport(false, opts); } finally { S.msg.rows = old; } },
     openPlaceCounter: openPlaceCounter, pcExport: pcExport, pcMoveCol: pcMoveCol, pcDraft: pcDraftSave, pcAddExtra: pcAddExtra, pcDelExtra: pcDelExtra, pcHideA: pcHideA,
     genderEdit: genderEdit, genderSet: genderSet,
-    wpSaveOrder: wpSaveOrder, openIcap: openIcap, icapClose: icapClose, icapFile: icapFile, icapImpSet: icapImpSet, icapImpCancel: icapImpCancel, icapImpApply: icapImpApply, icapSave: icapSave,
+    wpSaveOrder: wpSaveOrder, toggleUnitMulti: toggleUnitMulti, openIcap: openIcap, icapClose: icapClose, icapFile: icapFile, icapImpSet: icapImpSet, icapImpCancel: icapImpCancel, icapImpApply: icapImpApply, icapSave: icapSave,
     icapFac: icapFac, icapFacAdd: icapFacAdd, icapFacDel: icapFacDel, icapWeekSet: icapWeekSet, icapWeekDel: icapWeekDel, icapWeekAdd: icapWeekAdd, icapWarnRefresh: icapWarnRefresh,
     datePick: datePick, dpSet: dpSet, dpMonth: dpMonth, dpTyped: dpTyped, dpSave: dpSave, dpPick: dpPick, pcStartPick: pcStartPick, parseTrDate: parseTrDate,
     openMilk: openMilk, milkPick: milkPick, milkTime: milkTime, milkSave: milkSave, milkCal: milkCal, milkMonth: milkMonth, milkBrush: milkBrush, milkDay: milkDay,

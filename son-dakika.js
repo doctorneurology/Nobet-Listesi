@@ -210,6 +210,7 @@
     }
     var jc = g('jokerConfig'), owners = (jc && jc.owners) || {};
     var su = Object.keys(owners).find(function (u) { return lc(owners[u]) === k; });
+    if (!su) { var ox = (jc && jc.ownerExtras) || {}; su = Object.keys(ox).find(function (u) { return (ox[u] || []).some(function (n) { return lc(n) === k; }); }); }
     if (su) return /^Yoğun Bakım/i.test(su) ? 'Yoğun Bakım' : su;
     var res = '';
     appArr('workplaceUnits').forEach(function (u) {
@@ -240,6 +241,8 @@
   function isSeniorOrConsultant(name, label) {
     var jc = g('jokerConfig'), owners = (jc && jc.owners) || {}, k = lc(name);
     if (lc(owners['Konsültan']) === k || lc(owners['Servis Kıdemlisi']) === k) return true;
+    var ox = (jc && jc.ownerExtras) || {};
+    if (['Konsültan', 'Servis Kıdemlisi'].some(function (u) { return (ox[u] || []).some(function (n) { return lc(n) === k; }); })) return true;
     var l = lc(label); return l === 'konsültan' || l === 'servis kıdemlisi';
   }
   function candidates(r) {
