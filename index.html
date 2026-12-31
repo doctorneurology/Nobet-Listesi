@@ -18,10 +18,10 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <!-- Supabase (merkezi tanımlar + Asistan İstek Mesajları). Bağlantı yoksa uygulama yerel kayıtlarla çalışmaya devam eder. -->
     <script defer src="vendor/supabase-js-2.45.4.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-    <script defer src="config.js?v=20261231g"></script>
-    <script defer src="cloud-core.js?v=20261231g"></script>
-    <script defer src="cloud-admin.js?v=20261231g"></script>
-    <script defer src="son-dakika.js?v=20261231g"></script>
+    <script defer src="config.js?v=20261231h"></script>
+    <script defer src="cloud-core.js?v=20261231h"></script>
+    <script defer src="cloud-admin.js?v=20261231h"></script>
+    <script defer src="son-dakika.js?v=20261231h"></script>
 
     <style>
 /* Becayiş Tablosunda Tarih Sütununu Genişletme */
@@ -325,7 +325,7 @@
         .wp-tag { display: inline-flex; align-items: center; padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 600; margin: 2px;}
         .wp-tag-auto { background: #dbeafe; color: #1e40af; border: 1px solid #bfdbfe; }
         .wp-tag-manual { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
-        .jk-milk { font-size:0.68rem; color:#be185d; font-weight:700; margin-top:2px; text-align:center; }
+        select.joker-select.jk-milk-sel { color:#be185d; font-weight:700; }
         .jk-milk-in { font-size:0.78em; color:#be185d; font-weight:600; white-space:nowrap; }
         .su-extra-row { display:flex; gap:4px; align-items:center; margin-top:4px; }
         .su-extra-row select { flex:1; min-width:0; }
@@ -2463,7 +2463,8 @@ window.addEventListener('DOMContentLoaded', () => {
                 if (el && el.checked !== v) { el.checked = v; try { toggleJokerN(k); } catch (e) {} jokersChanged = true; }
                 if (jokerConfig) jokerConfig['j' + k + 'Enabled'] = v;
             });
-            if (jokersChanged) { try { calculateJokerSchedule(); renderWorkplaceGrid(); } catch (e) { console.warn(e); } }
+            // Bulutla eşitleme Joker tablosunu sıfırdan kurmaz: elle yazılan görevler (ör. 4. / 5. Joker) korunur
+            if (jokersChanged) { try { calculateJokerSchedule(false); renderWorkplaceGrid(); } catch (e) { console.warn(e); } }
         }
         if (placesChanged || jokersChanged) saveData();
         return placesChanged || jokersChanged;
@@ -2528,7 +2529,7 @@ window.addEventListener('DOMContentLoaded', () => {
         if (defs.masterList.length && !same(masterList, defs.masterList)) { masterList = defs.masterList.slice(); changed = true; }
         if (defs.specialUnits.length && !same(specialUnits, defs.specialUnits)) { specialUnits = defs.specialUnits.slice(); changed = true; }
         if (defs.workplaceUnits.length && !same(workplaceUnits, defs.workplaceUnits)) { workplaceUnits = defs.workplaceUnits.slice(); changed = true; }
-        if (Array.isArray(defs.multiOwnerUnits) && !same(multiOwnerUnits, defs.multiOwnerUnits)) { multiOwnerUnits = defs.multiOwnerUnits.slice(); changed = true; try { calculateJokerSchedule(); } catch (e) {} }
+        if (Array.isArray(defs.multiOwnerUnits) && !same(multiOwnerUnits, defs.multiOwnerUnits)) { multiOwnerUnits = defs.multiOwnerUnits.slice(); changed = true; try { calculateJokerSchedule(false); } catch (e) {} }   // elle yazılan Joker görevleri korunur
 
         // 3) Ekranları güncelle (sayfa yenilemeden)
         if (changed) {
@@ -7358,14 +7359,20 @@ displayJokerWarnings(jokerWarnings);
         let filteredIdx = 0;
         jokerSchedule.forEach((row, rIdx) => { 
             if(row.isW) return; 
-            h += `<tr><td><strong>${row.dateDisplay}</strong></td>`; aj.forEach(j => { const mt = jokerMilkTime(rIdx, j.id, row.assignments[j.id]); h += `<td><select class="joker-select" onchange="updateJokerMatrix(${rIdx}, ${j.id}, this)">${opts}</select>${mt ? `<div class="jk-milk" title="Birim sorumlusu süt izninde; Joker bu saatten sonra bakar">(${mt} sonrası)</div>` : ''}</td>`; }); h += `</tr>`; 
+            h += `<tr><td><strong>${row.dateDisplay}</strong></td>`; aj.forEach(j => { h += `<td><select class="joker-select" onchange="updateJokerMatrix(${rIdx}, ${j.id}, this)">${opts}</select></td>`; }); h += `</tr>`; 
         });
         c.innerHTML = h + `</tbody></table>`;
         filteredIdx = 0;
         jokerSchedule.forEach((row, rIdx) => { 
             if(row.isW) return;
             const sels = c.querySelectorAll('tbody tr')[filteredIdx].querySelectorAll('select'); 
-            aj.forEach((j, cIdx) => { sels[cIdx].value = row.assignments[j.id]; }); 
+            aj.forEach((j, cIdx) => {
+                sels[cIdx].value = row.assignments[j.id];
+                // Süt izinli sorumlunun yerine bakılan gün: saat, kutunun içinde seçili görevin yanında görünür (satır yüksekliği değişmez)
+                const mt = jokerMilkTime(rIdx, j.id, row.assignments[j.id]);
+                const op = mt && sels[cIdx].selectedOptions[0];
+                if (op) { op.textContent = op.value + ' (' + mt + ' sonrası)'; sels[cIdx].classList.add('jk-milk-sel'); sels[cIdx].title = 'Birim sorumlusu süt izninde; Joker ' + mt + ' sonrası bakar'; }
+            }); 
             filteredIdx++;
         });
     }
@@ -7504,6 +7511,42 @@ displayJokerWarnings(jokerWarnings);
         saveData();
     }
 
+    // 7. Sonuç: Nöbet ve Joker önizlemelerinin satırları tarih tarih aynı yükseklikte tutulur (uzun isim bir tarafı aşağı kaydırmasın)
+    function alignFinalPreviews() {
+        const a = document.getElementById('finalShiftTable');
+        const bWrap = document.getElementById('finalJokerPreview');
+        const b = bWrap && bWrap.querySelector('table');
+        if (!a || !b) return;
+        const rows = t => [...t.querySelectorAll('tr')];
+        [...rows(a), ...rows(b)].forEach(r => { r.style.height = ''; });
+        if (!a.offsetParent || !b.offsetParent) return;   // sayfa görünmüyorken ölçülmez
+        if (Math.abs(a.getBoundingClientRect().top - b.getBoundingClientRect().top) > 60) return;   // alt alta dizildiyse (dar ekran) gerek yok
+        const key = r => { const c = r.cells && r.cells[0]; return r.parentElement && r.parentElement.tagName === 'THEAD' ? '__head' : (c ? c.innerText.trim() : ''); };
+        const mapB = new Map(); rows(b).forEach(r => { const k = key(r); if (k && !mapB.has(k)) mapB.set(k, r); });
+        rows(a).forEach(r => {
+            const k = key(r); const o = k && mapB.get(k); if (!o) return;
+            const h = Math.max(r.getBoundingClientRect().height, o.getBoundingClientRect().height);
+            r.style.height = h + 'px'; o.style.height = h + 'px';
+        });
+    }
+    window.alignFinalPreviews = alignFinalPreviews;
+    (function () {
+        let raf = 0;
+        const soon = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { try { alignFinalPreviews(); } catch (e) {} }); };
+        const watch = () => {
+            const a = document.getElementById('finalShiftTable'), b = document.getElementById('finalJokerPreview');
+            if (!a || !b || typeof MutationObserver !== 'function') return;
+            const mo = new MutationObserver(soon);
+            mo.observe(a, { childList: true, subtree: true, characterData: true });
+            mo.observe(b, { childList: true, subtree: true, characterData: true });
+            window.addEventListener('resize', soon);
+            const p6 = document.getElementById('p6');
+            if (p6) new MutationObserver(soon).observe(p6, { attributes: true, attributeFilter: ['class'] });
+            if (document.fonts && document.fonts.ready) document.fonts.ready.then(soon);
+        };
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();
+    })();
+
     function renderFinalPage() {
         renderHistoryButtons(); 
         calculateJokerSchedule(false); 
@@ -7594,7 +7637,7 @@ function generateReadOnlyJokerTable() {
                 let v = row.assignments[j.id] || '-'; 
                 let isSpecialTask = !["Servis", "İzinli", "Nöbet Ertesi", "-", ""].includes(v);
                 const mt = isSpecialTask ? jokerMilkTime(i, j.id, v) : '';
-                h += `<td style="${isSpecialTask ? 'color:#7c3aed; font-weight:bold;' : 'color:#334155;'}">${v}${mt ? ` <span class="jk-milk-in">(${mt} sonrası)</span>` : ''}</td>`; 
+                h += `<td style="${isSpecialTask ? 'color:#7c3aed; font-weight:bold;' : 'color:#334155;'}">${mt ? `<span style="white-space:nowrap;">${v} <span class="jk-milk-in">(${mt} sonrası)</span></span>` : v}</td>`; 
             });
             
             const tarihISO = dates[i] ? dates[i].str : "";
@@ -7937,7 +7980,7 @@ function exportJokerWord() {
                 let isSpecial = !["Servis", "İzinli", "Nöbet Ertesi", "-", ""].includes(v);
                                 const vGoster = (j.id !== 1 && (v === "İzinli" || v === "Nöbet Ertesi")) ? '' : v;
                 const mt = isSpecial ? jokerMilkTime(i, j.id, v) : '';
-                html += `<td style="${isSpecial ? 'color:#7c3aed; font-weight:bold;' : ''}">${vGoster}${mt ? ` <span style="font-weight:normal; font-size:0.85em;">(${mt} sonrası)</span>` : ''}</td>`; 
+                html += `<td style="${isSpecial ? 'color:#7c3aed; font-weight:bold;' : ''}${mt ? ' white-space:nowrap;' : ''}">${vGoster}${mt ? ` <span style="font-weight:normal; font-size:0.85em;">(${mt} sonrası)</span>` : ''}</td>`; 
             }); 
 
             extraPeople.forEach(name => {
@@ -8320,7 +8363,17 @@ function getJokerPdfDocDefinition() {
                 let isSpecial = !["Servis", "İzinli", "Nöbet Ertesi", "-", ""].includes(v);
                                 const vGoster = (j.id !== 1 && (v === "İzinli" || v === "Nöbet Ertesi")) ? '' : v;
                 const mt = isSpecial ? jokerMilkTime(i, j.id, v) : '';
-                rowCells.push({text: mt ? [{ text: vGoster }, { text: ' (' + mt + ' sonrası)', bold: false, fontSize: Math.max(6, baseFontSize - 1.5) }] : vGoster, fontSize: baseFontSize, bold: isSpecial, color: (isSpecial ? '#7c3aed' : '#334155'), alignment: 'center'});
+                if (mt) {
+                    // Saat aynı kutuda, tek satırda: sütuna sığacak kadar küçültülür, satır yüksekliği değişmez
+                    const starN = Math.max(1, aj.length + extraPeople.length);
+                    const colW = Math.max(36, (555 - 64 - (showCount ? 110 : 0)) / starN - 9);
+                    const tail = ' (' + mt + ' sonrası)';
+                    // Birim adı olabildiğince büyük, saat ondan küçük yazılır (Roboto ortalama harf genişliği: kalın ~0.5, normal ~0.44 em)
+                    const fsName = Math.max(5.5, Math.min(baseFontSize, colW / (vGoster.length * 0.5 + tail.length * 0.44 * 0.7)));
+                    const fsTime = Math.max(5, fsName * 0.7);
+                    rowCells.push({ text: [{ text: vGoster, fontSize: fsName }, { text: tail, bold: false, fontSize: fsTime }], fontSize: fsName, noWrap: true, bold: true, color: '#7c3aed', alignment: 'center' });
+                } else
+                rowCells.push({text: vGoster, fontSize: baseFontSize, bold: isSpecial, color: (isSpecial ? '#7c3aed' : '#334155'), alignment: 'center'});
             }); 
 
             extraPeople.forEach(name => {
