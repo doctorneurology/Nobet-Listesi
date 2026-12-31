@@ -2203,7 +2203,7 @@
   // Hariç: 3. Çalışma Yerleri sayfası, admin panelinde "Çalışma ve Nöbet Yerleri", seçim kutuları ve yazı alanları.
   // Simgenin metni yoktur ve tıklamayı geçirir; programın okuduğu ad ve tıklama davranışı değişmez.
   var GICO_SKIP_TAGS = { SCRIPT: 1, STYLE: 1, SELECT: 1, OPTION: 1, INPUT: 1, TEXTAREA: 1, NOSCRIPT: 1, svg: 1, SVG: 1 };
-  var GICO_SKIP_AREA = '#p3, [data-nc-group="places"], [data-no-gico], [contenteditable=""], [contenteditable="true"], .nc-gender-pick, #ncGenderModal';
+  var GICO_SKIP_AREA = '#p3, #finalJokerPreview, [data-nc-group="places"], [data-no-gico], [contenteditable=""], [contenteditable="true"], .nc-gender-pick, #ncGenderModal';
   var gicoTimer = null, gicoObs = null, gicoRx = null, gicoKey = '';
   function gicoIndex() {
     var list = (S.defs && S.defs.assistants) || [], by = {}, names = [];
@@ -2230,6 +2230,8 @@
     gicoTimer = null;
     var by = gicoIndex(); if (!gicoRx || !document.body) return;
     var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null), todo = [], node;
+    // Sonuç sayfasındaki Joker Listesi Önizlemesi'nde simge gösterilmez (daha önce eklenmiş olanlar da kaldırılır)
+    try { var jp = document.getElementById('finalJokerPreview'); if (jp) jp.querySelectorAll('.nc-gico').forEach(function (x) { x.remove(); }); } catch (e) {}
     while ((node = walker.nextNode())) {
       var t = node.nodeValue; if (!t || t.length < 3 || t.length > 120) continue;
       var tt = t.replace(/^\s+/, ''); var m = gicoRx.exec(tt); if (!m) continue;
