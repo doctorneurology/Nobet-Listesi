@@ -18,10 +18,10 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <!-- Supabase (merkezi tanımlar + Asistan İstek Mesajları). Bağlantı yoksa uygulama yerel kayıtlarla çalışmaya devam eder. -->
     <script defer src="vendor/supabase-js-2.45.4.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-    <script defer src="config.js?v=20261231e"></script>
-    <script defer src="cloud-core.js?v=20261231e"></script>
-    <script defer src="cloud-admin.js?v=20261231e"></script>
-    <script defer src="son-dakika.js?v=20261231e"></script>
+    <script defer src="config.js?v=20261231f"></script>
+    <script defer src="cloud-core.js?v=20261231f"></script>
+    <script defer src="cloud-admin.js?v=20261231f"></script>
+    <script defer src="son-dakika.js?v=20261231f"></script>
 
     <style>
 /* Becayiş Tablosunda Tarih Sütununu Genişletme */
@@ -7410,12 +7410,17 @@ displayJokerWarnings(jokerWarnings);
                 if(!["Yoğun Bakım","Servis","İzinli","Nöbet Ertesi"].includes(assign)) {
                     // Ek sorumlusu olan birimde mesaide olan ilk sorumlu dikkate alınır
                     const ownerList = unitOwnersOf(assign, owners);
-                    const ownerName = ownerList.find(n => {
+                    const ownerHere = n => {
                         const od = docs.find(d => d.name === n);
                         const rest = resting.includes(n), perm = od && od.avail[dates[i].str] && Object.values(od.avail[dates[i].str]).includes('permit');
                         const away = jokerAllIds().some(k => k != jid && jNames[k] === n && !["", " ", "-", "İzinli", "Nöbet Ertesi", assign].includes(row.assignments[k] || ""));
                         return !rest && !perm && !away && n !== jName;
-                    }) || ownerList[0];
+                    };
+                    const hereList = ownerList.filter(ownerHere);
+                    // Mesaide kalan sorumluların hepsi o gün süt iznindeyse (öğleden sonra çıkıyorsa) birime elle yazılan Joker hata sayılmaz
+                    const milkToday = (typeof window.__nobetMilkByName === 'function') ? (window.__nobetMilkByName(dates[i].str) || {}) : {};
+                    const milkCover = hereList.length > 0 && hereList.every(n => milkToday[n]);
+                    const ownerName = milkCover ? null : (hereList[0] || ownerList[0]);
                     if(ownerName) {
                         const ownerDoc = docs.find(d => d.name === ownerName);
                         const isOwnerResting = resting.includes(ownerName);
