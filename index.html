@@ -18,10 +18,10 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <!-- Supabase (merkezi tanımlar + Asistan İstek Mesajları). Bağlantı yoksa uygulama yerel kayıtlarla çalışmaya devam eder. -->
     <script defer src="vendor/supabase-js-2.45.4.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-    <script defer src="config.js?v=20261231f"></script>
-    <script defer src="cloud-core.js?v=20261231f"></script>
-    <script defer src="cloud-admin.js?v=20261231f"></script>
-    <script defer src="son-dakika.js?v=20261231f"></script>
+    <script defer src="config.js?v=20261231g"></script>
+    <script defer src="cloud-core.js?v=20261231g"></script>
+    <script defer src="cloud-admin.js?v=20261231g"></script>
+    <script defer src="son-dakika.js?v=20261231g"></script>
 
     <style>
 /* Becayiş Tablosunda Tarih Sütununu Genişletme */
@@ -325,6 +325,8 @@
         .wp-tag { display: inline-flex; align-items: center; padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 600; margin: 2px;}
         .wp-tag-auto { background: #dbeafe; color: #1e40af; border: 1px solid #bfdbfe; }
         .wp-tag-manual { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
+        .jk-milk { font-size:0.68rem; color:#be185d; font-weight:700; margin-top:2px; text-align:center; }
+        .jk-milk-in { font-size:0.78em; color:#be185d; font-weight:600; white-space:nowrap; }
         .su-extra-row { display:flex; gap:4px; align-items:center; margin-top:4px; }
         .su-extra-row select { flex:1; min-width:0; }
         .su-extra-del { border:1px solid #fecaca; background:#fff; color:#dc2626; border-radius:6px; width:26px; height:26px; cursor:pointer; flex:none; }
@@ -7356,7 +7358,7 @@ displayJokerWarnings(jokerWarnings);
         let filteredIdx = 0;
         jokerSchedule.forEach((row, rIdx) => { 
             if(row.isW) return; 
-            h += `<tr><td><strong>${row.dateDisplay}</strong></td>`; aj.forEach(j => { h += `<td><select class="joker-select" onchange="updateJokerMatrix(${rIdx}, ${j.id}, this)">${opts}</select></td>`; }); h += `</tr>`; 
+            h += `<tr><td><strong>${row.dateDisplay}</strong></td>`; aj.forEach(j => { const mt = jokerMilkTime(rIdx, j.id, row.assignments[j.id]); h += `<td><select class="joker-select" onchange="updateJokerMatrix(${rIdx}, ${j.id}, this)">${opts}</select>${mt ? `<div class="jk-milk" title="Birim sorumlusu süt izninde; Joker bu saatten sonra bakar">(${mt} sonrası)</div>` : ''}</td>`; }); h += `</tr>`; 
         });
         c.innerHTML = h + `</tbody></table>`;
         filteredIdx = 0;
@@ -7591,7 +7593,8 @@ function generateReadOnlyJokerTable() {
             aj.forEach(j => { 
                 let v = row.assignments[j.id] || '-'; 
                 let isSpecialTask = !["Servis", "İzinli", "Nöbet Ertesi", "-", ""].includes(v);
-                h += `<td style="${isSpecialTask ? 'color:#7c3aed; font-weight:bold;' : 'color:#334155;'}">${v}</td>`; 
+                const mt = isSpecialTask ? jokerMilkTime(i, j.id, v) : '';
+                h += `<td style="${isSpecialTask ? 'color:#7c3aed; font-weight:bold;' : 'color:#334155;'}">${v}${mt ? ` <span class="jk-milk-in">(${mt} sonrası)</span>` : ''}</td>`; 
             });
             
             const tarihISO = dates[i] ? dates[i].str : "";
@@ -7933,7 +7936,8 @@ function exportJokerWord() {
                 let v = row.assignments[j.id] || ''; 
                 let isSpecial = !["Servis", "İzinli", "Nöbet Ertesi", "-", ""].includes(v);
                                 const vGoster = (j.id !== 1 && (v === "İzinli" || v === "Nöbet Ertesi")) ? '' : v;
-                html += `<td style="${isSpecial ? 'color:#7c3aed; font-weight:bold;' : ''}">${vGoster}</td>`; 
+                const mt = isSpecial ? jokerMilkTime(i, j.id, v) : '';
+                html += `<td style="${isSpecial ? 'color:#7c3aed; font-weight:bold;' : ''}">${vGoster}${mt ? ` <span style="font-weight:normal; font-size:0.85em;">(${mt} sonrası)</span>` : ''}</td>`; 
             }); 
 
             extraPeople.forEach(name => {
@@ -8315,7 +8319,8 @@ function getJokerPdfDocDefinition() {
                 let v = row.assignments[j.id] || ''; 
                 let isSpecial = !["Servis", "İzinli", "Nöbet Ertesi", "-", ""].includes(v);
                                 const vGoster = (j.id !== 1 && (v === "İzinli" || v === "Nöbet Ertesi")) ? '' : v;
-                rowCells.push({text: vGoster, fontSize: baseFontSize, bold: isSpecial, color: (isSpecial ? '#7c3aed' : '#334155'), alignment: 'center'});
+                const mt = isSpecial ? jokerMilkTime(i, j.id, v) : '';
+                rowCells.push({text: mt ? [{ text: vGoster }, { text: ' (' + mt + ' sonrası)', bold: false, fontSize: Math.max(6, baseFontSize - 1.5) }] : vGoster, fontSize: baseFontSize, bold: isSpecial, color: (isSpecial ? '#7c3aed' : '#334155'), alignment: 'center'});
             }); 
 
             extraPeople.forEach(name => {
@@ -8527,6 +8532,34 @@ function exportWorkplacesPNG() {
 
     // Süt İzni (Admin Paneli → Asistanlar → Süt İzni): süt iznindeki asistan bir özellikli birimde o gün tek başına
     // (ya da yalnızca süt iznindekilerle) çalışıyorsa, çıkış saatinden sonra birim boş kalır. Yalnızca uyarı; liste engellenmez.
+    // Joker, birimde mesaide kalan sorumluların hepsi süt izinliyken o birime yazılmışsa çıkış saatini döndürür ("15:30" gibi); yoksa ''.
+    // Sorumlulardan hiçbiri yoksa (izin / nöbet ertesi) Joker tam gün baktığı için not verilmez.
+    function jokerMilkTime(i, jid, unit) {
+        try {
+            if (!unit || ['Servis', 'İzinli', 'Nöbet Ertesi', '-', ' ', ''].includes(unit)) return '';
+            if (typeof window.__nobetMilkByName !== 'function' || !dates[i]) return '';
+            const milk = window.__nobetMilkByName(dates[i].str) || {};
+            if (!Object.keys(milk).length) return '';
+            const row = jokerSchedule[i]; if (!row || !row.assignments) return '';
+            const ownersList = unitOwnersOf(unit);
+            if (!ownersList.length) return '';
+            const resting = [];
+            if (i > 0) { if (Array.isArray(schedule) && schedule[i - 1] && schedule[i - 1].assign) [...activePlaces, 'Refakatçi'].forEach(p => { const a = schedule[i - 1].assign[p]; if (a) resting.push(a.name); }); }
+            else { const d1 = ((jokerConfig && jokerConfig.prevDuty) || {}).d1 || {}; for (let p in d1) resting.push(d1[p]); }
+            const idle = ['', ' ', '-', 'İzinli', 'Nöbet Ertesi'];
+            const jName = jokerSelName(jid);
+            const here = ownersList.filter(n => {
+                if (n === jName || resting.includes(n)) return false;
+                const dd = docs.find(d => d.name === n);
+                if (dd && dd.avail && dd.avail[dates[i].str] && Object.values(dd.avail[dates[i].str]).includes('permit')) return false;
+                return !jokerAllIds().some(k => k != jid && jokerSelName(k) === n && !idle.includes(row.assignments[k] || '') && row.assignments[k] !== unit);
+            });
+            if (!here.length || !here.every(n => milk[n])) return '';
+            return here.map(n => milk[n]).sort().pop();
+        } catch (e) { return ''; }
+    }
+    window.jokerMilkTime = jokerMilkTime;
+
     function computeMilkWarnings() {
         const out = [];
         const milkOf = ds => (typeof window.__nobetMilkByName === 'function') ? (window.__nobetMilkByName(ds) || {}) : {};
