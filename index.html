@@ -18,10 +18,10 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <!-- Supabase (merkezi tanımlar + Asistan İstek Mesajları). Bağlantı yoksa uygulama yerel kayıtlarla çalışmaya devam eder. -->
     <script defer src="vendor/supabase-js-2.45.4.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-    <script defer src="config.js?v=20261230d"></script>
-    <script defer src="cloud-core.js?v=20261230d"></script>
-    <script defer src="cloud-admin.js?v=20261230d"></script>
-    <script defer src="son-dakika.js?v=20261230d"></script>
+    <script defer src="config.js?v=20261231a"></script>
+    <script defer src="cloud-core.js?v=20261231a"></script>
+    <script defer src="cloud-admin.js?v=20261231a"></script>
+    <script defer src="son-dakika.js?v=20261231a"></script>
 
     <style>
 /* Becayiş Tablosunda Tarih Sütununu Genişletme */
@@ -1541,6 +1541,7 @@ div[id*="becayis"] .modal-content {
 
          <div id="finalSummaryBox" class="joker-summary-box"></div>
 
+<div id="ncIcapWarn" class="nc-icap-warn" style="display:none"></div>
 <div class="export-note-bar">
     <button type="button" class="btn btn-export-note" onclick="openExportNoteModal()"><i class="fas fa-sticky-note"></i> Not Ekle</button>
     <span id="exportNoteSummary" class="export-note-summary"></span>
@@ -7408,6 +7409,13 @@ function generateReadOnlyJokerTable() {
     function getSafeFilename(ext) { const d = new Date(document.getElementById('startDate').value); return `nobet_${d.getMonth()+1}_${d.getFullYear()}.${ext}`; }
     
     
+// İcapçı öğretim üyesi: yüklenen nöbet Word'ündeki dolu hücre korunur, yoksa Admin Paneli > İcapçı Öğretim Üyesi listesinden alınır
+function nbIcapName(full) {
+    const p = window.preservedIcapciMap;
+    const v = p && Object.prototype.hasOwnProperty.call(p, full) ? String(p[full] || '').trim() : '';
+    if (v) return v;
+    try { return (typeof window.__nobetIcapByDate === 'function' && window.__nobetIcapByDate(full)) || ''; } catch (e) { return ''; }
+}
 function __xmlEsc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 function exportWord() {
         const allP = [...activePlaces]; if(refakatciMode) allP.push("Refakatçi");
@@ -7449,6 +7457,7 @@ function exportWord() {
         const cg10Bold = `<w:rFonts w:ascii="Century Gothic" w:hAnsi="Century Gothic" w:cs="Century Gothic"/><w:b/><w:sz w:val="20"/><w:szCs w:val="20"/>`;
         const cg11Bold = `<w:rFonts w:ascii="Century Gothic" w:hAnsi="Century Gothic" w:cs="Century Gothic"/><w:b/><w:sz w:val="22"/><w:szCs w:val="22"/>`;
         const cali10Normal = `<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="20"/><w:szCs w:val="20"/>`;
+        const cali9Normal = `<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="18"/><w:szCs w:val="18"/>`;
         const tnr10 = `<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="20"/><w:szCs w:val="20"/>`;
 
         // ---------------- ÜST BİLGİ (HEADER) ----------------
@@ -7531,14 +7540,7 @@ function exportWord() {
             
             // İcapçı
             // İcapçı - dışarıdan yüklenen Word dosyasındaki hali korunur
-const icapciName =
-    window.preservedIcapciMap &&
-    Object.prototype.hasOwnProperty.call(
-        window.preservedIcapciMap,
-        r.date.full
-    )
-        ? window.preservedIcapciMap[r.date.full]
-        : "";
+const icapciName = nbIcapName(r.date.full);
 
 dataRows += `
 <w:tc>
@@ -7552,10 +7554,10 @@ dataRows += `
         <w:pPr>
             <w:spacing w:after="0" w:line="240" w:lineRule="auto"/>
             <w:jc w:val="left"/>
-            <w:rPr>${cali10Normal}</w:rPr>
+            <w:rPr>${cali9Normal}</w:rPr>
         </w:pPr>
         <w:r>
-            <w:rPr>${cali10Normal}</w:rPr>
+            <w:rPr>${cali9Normal}</w:rPr>
             <w:t>${__xmlEsc(icapciName)}</w:t>
         </w:r>
     </w:p>
@@ -7622,6 +7624,7 @@ dataRows += `
         let baseFontSize = 10;
         let headerRow = [{text:'Tarih', bold:true, fontSize: baseFontSize + 2, fillColor: '#dcfce7', alignment: 'center'}]; 
         allP.forEach(p => headerRow.push({text: (p==="Refakatçi"?"Refakat":p), bold:true, fontSize: baseFontSize + 2, fillColor: '#dcfce7', alignment: 'center'}));
+        headerRow.push({text: 'İcapçı Öğretim Üyesi', bold:true, fontSize: baseFontSize + 1, fillColor: '#dcfce7', alignment: 'center'});
         let body = [headerRow]; 
         schedule.forEach(r => { 
             let rowCells = [{text: r.date.full, fontSize: baseFontSize, fillColor: r.date.isW ? '#ffe4e6' : null, alignment: 'center'}]; 
@@ -7629,6 +7632,7 @@ dataRows += `
                 const name = r.assign[p] ? r.assign[p].name : '-'; 
                 rowCells.push({text: name, fontSize: baseFontSize, fillColor: r.date.isW ? '#ffe4e6' : null, alignment: 'center'}); 
             }); 
+            rowCells.push({text: nbIcapName(r.date.full) || '-', fontSize: baseFontSize - 1, fillColor: r.date.isW ? '#ffe4e6' : null, alignment: 'center'});
             body.push(rowCells); 
         }); 
         nbPdfDownload(pdfMake.createPdf({ 
@@ -7640,7 +7644,7 @@ dataRows += `
                 {
                     table:{ 
                         headerRows:1, 
-                        widths:['auto', ...allP.map(()=>'*')], 
+                        widths:['auto', ...allP.map(()=>'*'), 'auto'], 
                         body:body 
                     }, 
                     layout: {
@@ -7993,18 +7997,11 @@ function exportNobetPNG() {
             const name = r.assign[p] ? r.assign[p].name.toLocaleUpperCase('tr-TR') : '';
             rowData.push({ text: name, fontSize: 7.8, alignment: 'left', fillColor: bg });
         });
-        const icapciName =
-    window.preservedIcapciMap &&
-    Object.prototype.hasOwnProperty.call(
-        window.preservedIcapciMap,
-        r.date.full
-    )
-        ? window.preservedIcapciMap[r.date.full]
-        : "";
+        const icapciName = nbIcapName(r.date.full);
 
 rowData.push({
     text: icapciName,
-    fontSize: 7.8,
+    fontSize: 7.2,
     alignment: 'left',
     fillColor: bg
 });

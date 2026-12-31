@@ -380,6 +380,7 @@
       seedDutyTargets();
       loadMilk();
       loadGender();
+      loadIcap();
       return true;
     } catch (e) {
       console.warn('Tanımlar alınamadı:', e);
@@ -2429,6 +2430,505 @@
     });
   }
 
+  // ------------------------------------------------------------------ Tarih seçme penceresi (telefonda da sorunsuz)
+  // Tarayıcının kendi tarih seçicisi telefonda her kaydırmada "değişti" bildirip pencereyi kapattığı için kullanılmaz.
+  // Elle yazma (01.01.2026, 01,01,2026, 01-01-2026, 01/01/2026, 01:01:2026, 1.1.26) + ay/yıl seçimi + gün tablosu.
+  // Pencere yalnızca güne dokununca ya da "Kaydet"e basınca kapanır.
+  function parseTrDate(s) {
+    s = String(s == null ? '' : s).trim(); if (!s) return null;
+    var m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s), y, mo, d;
+    if (m) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+    else {
+      m = /^(\d{1,2})\s*[.,\-\/:\s]\s*(\d{1,2})\s*[.,\-\/:\s]\s*(\d{2}|\d{4})$/.exec(s);
+      if (!m) { m = /^(\d{2})(\d{2})(\d{4})$/.exec(s); }   // 01012026
+      if (!m) return null;
+      d = +m[1]; mo = +m[2]; y = +m[3]; if (m[3].length === 2) y += 2000;
+    }
+    if (y < 1950 || y > 2100 || mo < 1 || mo > 12 || d < 1) return null;
+    var dt = new Date(y, mo - 1, d); if (dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null;
+    return y + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+  }
+  function isoToTr(iso) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ''); return m ? m[3] + '.' + m[2] + '.' + m[1] : ''; }
+  var DP_AY = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
+  // opts: { title, value (ISO), allowClear, minYear, maxYear, onPick(iso|'') }
+  function datePick(opts) {
+    opts = opts || {};
+    var now = new Date(), cur = parseTrDate(opts.value);
+    var y = cur ? +cur.slice(0, 4) : now.getFullYear(), m = cur ? +cur.slice(5, 7) - 1 : now.getMonth();
+    S.dp = { opts: opts, y: y, m: m, sel: cur };
+    ensureModal('ncDateModal', '<div class="modal-content nc-modal-sm nc-dp-modal"><div class="modal-header"><h2><i class="far fa-calendar-alt" style="color:var(--primary)"></i> <span id="ncDpTitle"></span></h2><span class="close-modal" onclick="NobetCloud.close(\'ncDateModal\')">&times;</span></div><div id="ncDpBody"></div></div>');
+    $('ncDateModal').style.zIndex = 4300;
+    $('ncDpTitle').textContent = opts.title || 'Tarih seçin';
+    renderDatePick(true);
+    show('ncDateModal');
+  }
+  function renderDatePick(first) {
+    var st = S.dp, box = $('ncDpBody'); if (!st || !box) return;
+    var o = st.opts, minY = o.minYear || 1990, maxY = o.maxYear || (new Date().getFullYear() + 3);
+    if (st.y < minY) minY = st.y; if (st.y > maxY) maxY = st.y;
+    var lead = (new Date(st.y, st.m, 1).getDay() + 6) % 7, n = new Date(st.y, st.m + 1, 0).getDate();
+    var pad = function (x) { return String(x).padStart(2, '0'); }, today = new Date(), tIso = today.getFullYear() + '-' + pad(today.getMonth() + 1) + '-' + pad(today.getDate());
+    var top = '<label class="nc-label">Elle yazın (gün.ay.yıl)</label>' +
+      '<div class="nc-toolbar" style="margin:0 0 4px"><input class="nc-input" id="ncDpTxt" inputmode="numeric" autocomplete="off" placeholder="ör. 01.01.2026" value="' + esc(isoToTr(st.sel)) + '" onkeydown="if(event.key===\'Enter\')NobetCloud.dpSave()" oninput="NobetCloud.dpTyped(this.value)">' +
+      '<button type="button" class="btn btn-primary" onclick="NobetCloud.dpSave()"><i class="fas fa-check"></i> Kaydet</button></div>' +
+      '<div id="ncDpErr" class="nc-err" style="min-height:1em"></div>' +
+      '<p class="nc-hint" style="margin:0 0 8px">01.01.2026 · 01,01,2026 · 01-01-2026 · 01/01/2026 · 01:01:2026 biçimlerinin hepsi olur. Ya da aşağıdan ay ve yılı seçip güne dokunun.</p><div id="ncDpCal"></div>' +
+      '<div class="nc-row-end" style="margin-top:10px">' + (o.allowClear && st.sel ? '<button type="button" class="btn btn-ghost nc-ghost" onclick="NobetCloud.dpPick(\'\')"><i class="fas fa-eraser"></i> Tarihi sil</button>' : '') +
+      '<button type="button" class="btn btn-ghost nc-ghost" onclick="NobetCloud.close(\'ncDateModal\')">Vazgeç</button></div>';
+    if (first) box.innerHTML = top;
+    var h = '<div class="nc-dp-bar"><button type="button" class="nc-milk-nav" onclick="NobetCloud.dpMonth(-1)" title="Önceki ay"><i class="fas fa-chevron-left"></i></button>' +
+      '<select class="nc-input nc-dp-sel" onchange="NobetCloud.dpSet(\'m\',this.value)">' + DP_AY.map(function (a, i) { return '<option value="' + i + '"' + (i === st.m ? ' selected' : '') + '>' + a + '</option>'; }).join('') + '</select>' +
+      '<select class="nc-input nc-dp-sel" onchange="NobetCloud.dpSet(\'y\',this.value)">';
+    for (var yy = maxY; yy >= minY; yy--) h += '<option value="' + yy + '"' + (yy === st.y ? ' selected' : '') + '>' + yy + '</option>';
+    h += '</select><button type="button" class="nc-milk-nav" onclick="NobetCloud.dpMonth(1)" title="Sonraki ay"><i class="fas fa-chevron-right"></i></button></div>' +
+      '<div class="nc-milk-grid nc-dp-grid">' + MILK_DOW.map(function (w, i) { return '<div class="nc-milk-dow' + (i > 4 ? ' we' : '') + '">' + w + '</div>'; }).join('');
+    for (var i = 0; i < lead; i++) h += '<div></div>';
+    for (var d = 1; d <= n; d++) {
+      var iso = st.y + '-' + pad(st.m + 1) + '-' + pad(d);
+      h += '<button type="button" class="nc-dp-day' + (iso === st.sel ? ' sel' : '') + (iso === tIso ? ' today' : '') + '" data-d="' + iso + '" onclick="NobetCloud.dpPick(this.getAttribute(\'data-d\'))">' + d + '</button>';
+    }
+    h += '</div>';
+    var cal = $('ncDpCal'); if (cal) cal.innerHTML = h;
+    if (first) setTimeout(function () { var t = $('ncDpTxt'); if (t && !('ontouchstart' in window)) t.focus(); }, 30);
+  }
+  function dpSet(k, v) { var st = S.dp; if (!st) return; st[k] = +v; renderDatePick(); }
+  function dpMonth(k) { var st = S.dp; if (!st) return; var d = new Date(st.y, st.m + k, 1); st.y = d.getFullYear(); st.m = d.getMonth(); renderDatePick(); }
+  // Yazarken geçerli bir tarih olunca takvim o aya gider (kaydetmez)
+  function dpTyped(v) {
+    var st = S.dp, iso = parseTrDate(v), e = $('ncDpErr'); if (e) e.textContent = '';
+    if (!st || !iso) return;
+    var y = +iso.slice(0, 4), m = +iso.slice(5, 7) - 1;
+    st.sel = iso; st.y = y; st.m = m;
+    renderDatePick();   // yalnızca takvim kısmı yenilenir; yazı kutusu (ve telefon klavyesi) yerinde kalır
+  }
+  function dpSave() {
+    var t = $('ncDpTxt'), v = t ? t.value.trim() : '', iso = parseTrDate(v);
+    if (!v && S.dp && S.dp.opts.allowClear) return dpPick('');
+    if (!iso) { var e = $('ncDpErr'); if (e) e.textContent = 'Tarih anlaşılamadı. Gün.ay.yıl olarak yazın (ör. 01.01.2026).'; return; }
+    dpPick(iso);
+  }
+  function dpPick(iso) {
+    var st = S.dp; if (!st) return;
+    NobetCloud.close('ncDateModal'); S.dp = null;
+    try { if (typeof st.opts.onPick === 'function') st.opts.onPick(iso || ''); } catch (e) { console.warn(e); }
+  }
+
+  // ------------------------------------------------------------------ İcapçı Öğretim Üyesi (app_settings 'oncall_faculty', yalnızca yönetici)
+  // { faculty: [{ id, title, name }], weeks: [{ s: 'YYYY-MM-DD', e: 'YYYY-MM-DD', f: facultyId }], source: { file, at } }
+  // Bir hafta s gününden (pazartesi 08:00) e gününe kadar sürer; e günü bir sonraki haftanındır.
+  // Dosyadan (Word .docx, Excel, PDF, resim) yalnızca "Kliniği" başlıklı tablo okunur; "Polikliniği" tablosu yok sayılır.
+  // Nöbet Word / PNG / PDF çıktılarındaki "İcapçı Öğretim Üyesi" sütunu buradan doldurulur.
+  var ICAP_TITLES = ['Prof. Dr.', 'Doç. Dr.', 'Dr. Öğr. Üyesi', 'Uzm. Dr.', 'Dr.', ''];
+  var ICAP_CACHE = 'nobetIcapCache_v1';
+  function icapNorm(v) {
+    v = v && typeof v === 'object' ? v : {};
+    var fac = Array.isArray(v.faculty) ? v.faculty.filter(function (f) { return f && f.id && String(f.name || '').trim(); }).map(function (f) { return { id: String(f.id), title: String(f.title || ''), name: String(f.name).trim() }; }) : [];
+    var ids = {}; fac.forEach(function (f) { ids[f.id] = 1; });
+    var weeks = Array.isArray(v.weeks) ? v.weeks.filter(function (w) { return w && /^\d{4}-\d{2}-\d{2}$/.test(w.s) && /^\d{4}-\d{2}-\d{2}$/.test(w.e) && w.e > w.s; })
+      .map(function (w) { return { s: w.s, e: w.e, f: ids[w.f] ? String(w.f) : '' }; }) : [];
+    weeks.sort(function (a, b) { return a.s < b.s ? -1 : a.s > b.s ? 1 : 0; });
+    return { faculty: fac, weeks: weeks, source: v.source && typeof v.source === 'object' ? { file: String(v.source.file || ''), at: String(v.source.at || '') } : null };
+  }
+  function icapData() {
+    if (S.icap && S.icap.value) return S.icap.value;
+    try { var c = JSON.parse(localStorage.getItem(ICAP_CACHE) || 'null'); if (c) return icapNorm(c); } catch (e) {}
+    return icapNorm(null);
+  }
+  async function loadIcap() {
+    try {
+      var r = await C.getClient().from('app_settings').select('*').eq('key', 'oncall_faculty').maybeSingle();
+      if (r.error) return;
+      if (!r.data && !S.isAdmin && S.icap) return;   // yönetici değilken boş yanıt eldeki listeyi silmesin
+      S.icap = { row: r.data || null, value: icapNorm(r.data && r.data.value) };
+      try { localStorage.setItem(ICAP_CACHE, JSON.stringify(S.icap.value)); } catch (e) {}
+    } catch (e) { return; }
+    icapWarnRefresh();
+    if ($('ncIcapBody') && S.icapLoaded && !S.icapDirty) { S.icapDraft = null; renderIcap(); }
+  }
+  function icapLabel(f) { return f ? ((f.title ? f.title + ' ' : '') + f.name).trim() : ''; }
+  function icapIso(x) { var m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(String(x || '').trim()); return m ? m[3] + '-' + String(m[2]).padStart(2, '0') + '-' + String(m[1]).padStart(2, '0') : (/^\d{4}-\d{2}-\d{2}$/.test(x) ? x : ''); }
+  function icapAddDays(iso, n) { var p = iso.split('-'), d = new Date(+p[0], +p[1] - 1, +p[2] + n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function icapWeekOf(v, iso) { for (var i = 0; i < v.weeks.length; i++) { var w = v.weeks[i]; if (iso >= w.s && iso < w.e) return w; } return null; }
+  // Program (index.html) için: tarih (gg.aa.yyyy ya da YYYY-AA-GG) → icapçı öğretim üyesi adı
+  window.__nobetIcapByDate = function (d) {
+    var iso = icapIso(d); if (!iso) return '';
+    var v = icapData(), w = icapWeekOf(v, iso); if (!w || !w.f) return '';
+    return icapLabel(v.faculty.filter(function (f) { return f.id === w.f; })[0]);
+  };
+  function icapScheduleMissing() {
+    var sch = [];
+    try { sch = (typeof schedule !== 'undefined' && Array.isArray(schedule)) ? schedule.map(function (r) { return r && r.date && r.date.full; }).filter(Boolean) : []; } catch (e) { sch = []; }
+    if (!sch.length) return [];
+    var pres = window.preservedIcapciMap || {};
+    return sch.filter(function (full) { return !(pres[full] && String(pres[full]).trim()) && !window.__nobetIcapByDate(full); });
+  }
+  function icapRangesText(list) {
+    if (!list.length) return '';
+    var out = [], st = list[0], prev = list[0];
+    for (var i = 1; i <= list.length; i++) {
+      var cur = list[i];
+      if (cur && icapIso(cur) === icapAddDays(icapIso(prev), 1)) { prev = cur; continue; }
+      out.push(st === prev ? st : st + ' – ' + prev); st = prev = cur;
+    }
+    return out.join(', ');
+  }
+  // 7. Sonuç sayfasında uyarı kutusu
+  function icapWarnRefresh() {
+    var box = document.getElementById('ncIcapWarn'); if (!box) return;
+    var miss = icapScheduleMissing();
+    if (!miss.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    box.innerHTML = '<i class="fas fa-user-tie"></i> <b>İcapçı öğretim üyesi bulunamadı:</b> ' + esc(icapRangesText(miss)) + ' (' + miss.length + ' gün). Bu günler çıktılarda boş kalır. Eklensin mi?' +
+      ' <button type="button" class="btn btn-warning nc-icap-addbtn" onclick="NobetCloud.openIcap()"><i class="fas fa-plus"></i> İcapçı Ekle</button>';
+    box.style.display = 'block';
+  }
+  // Nöbet çıktıları: eksik gün varsa önce sorulur
+  function hookIcapExports() {
+    ['exportWord', 'exportPDF', 'exportNobetPNG'].forEach(function (fn) {
+      var o = window[fn]; if (typeof o !== 'function' || o.__icap) return;
+      var w = function () {
+        var self = this, args = arguments, miss = [];
+        try { miss = icapScheduleMissing(); } catch (e) { miss = []; }
+        if (!miss.length) return o.apply(self, args);
+        C.dialog({ title: 'İcapçı öğretim üyesi bulunamadı', message: icapRangesText(miss) + ' (' + miss.length + ' gün) için icapçı öğretim üyesi kayıtlı değil; çıktıda bu günler boş kalır.\n\nŞimdi eklensin mi?', okText: 'İcapçı Ekle', cancelText: 'Eklemeden devam et' })
+          .then(function (ok) { if (ok) openIcap(); else o.apply(self, args); });
+      };
+      w.__icap = true; window[fn] = w;
+    });
+    var nv = window.nav;
+    if (typeof nv === 'function' && !nv.__icap) { var nw = function () { var r = nv.apply(this, arguments); setTimeout(icapWarnRefresh, 0); return r; }; nw.__icap = true; window.nav = nw; }
+  }
+  // --- Ad ve unvan ayrıştırma
+  function icapFold(s) { return String(s || '').toLocaleLowerCase('tr-TR').replace(/[çğıöşüâîû]/g, function (c) { return { 'ç': 'c', 'ğ': 'g', 'ı': 'i', 'ö': 'o', 'ş': 's', 'ü': 'u', 'â': 'a', 'î': 'i', 'û': 'u' }[c]; }).replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim(); }
+  function icapParseName(raw) {
+    var s = String(raw || '').replace(/\s+/g, ' ').trim(); if (!s) return null;
+    var t = s.replace(/\./g, '. ').replace(/\s+/g, ' ').trim().split(' ');
+    var low = function (x) { return icapFold(x).replace(/\s/g, ''); };
+    var TT = { prof: 'p', doc: 'd', dr: 'r', ou: 'o', ogr: 'o', uyesi: 'o', uye: 'o', uzm: 'u', op: 'r', yrd: 'd', yard: 'd' }, seen = {}, i = 0;
+    while (i < t.length) {
+      var k = low(t[i]);
+      if (TT[k]) { seen[TT[k]] = 1; i++; continue; }
+      if ((k === 'o') && t[i + 1] && low(t[i + 1]) === 'u') { seen.o = 1; i += 2; continue; }
+      break;
+    }
+    var name = t.slice(i).join(' ').replace(/\s+\./g, '.').trim(); if (!name) return null;
+    var title = seen.p ? 'Prof. Dr.' : seen.d ? 'Doç. Dr.' : seen.o ? 'Dr. Öğr. Üyesi' : seen.u ? 'Uzm. Dr.' : seen.r ? 'Dr.' : '';
+    return { title: title, name: name };
+  }
+  function icapKey(name) {
+    var t = icapFold(name).split(' ').filter(function (x) { return x.length > 1; });
+    return { last: t.length ? t[t.length - 1] : '', first: t.slice(0, -1) };
+  }
+  function icapFindFaculty(list, name) {
+    var k = icapKey(name); if (!k.last) return null;
+    var c = list.filter(function (f) { return icapKey(f.name).last === k.last; });
+    if (c.length <= 1) return c[0] || null;
+    return c.filter(function (f) { return icapKey(f.name).first.some(function (x) { return k.first.indexOf(x) >= 0; }); })[0] || null;
+  }
+  // --- Dosya okuma: her biçim satırlara ({s, cx} hücreleri) çevrilir, sonra aynı kuralla haftalar çıkarılır
+  var ICAP_DATE = /(\d{1,2})\s*[.\/,]\s*(\d{1,2})\s*[.\/,]\s*(\d{4})/g;
+  function icapCellDates(s) {
+    var out = [], m; ICAP_DATE.lastIndex = 0;
+    while ((m = ICAP_DATE.exec(String(s || '')))) { var iso = parseTrDate(m[1] + '.' + m[2] + '.' + m[3]); if (iso) out.push(iso); }
+    return out;
+  }
+  function icapWeeksFromRows(rows) {
+    var mode = '', pend = null, found = [], polSeen = false;
+    var flush = function () { if (pend) pend.forEach(function (p) { if (p.names.length) found.push({ s: p.s, e: p.e, raw: p.names.join(' ').trim() }); }); pend = null; };
+    rows.forEach(function (row) {
+      var cells = row.filter(function (c) { return String(c.s || '').trim(); });
+      if (!cells.length) return;
+      var up = cells.map(function (c) { return c.s; }).join(' ').toLocaleUpperCase('tr-TR');
+      if (/POL[İI]KL[İI]N/.test(up)) { flush(); mode = 'poli'; polSeen = true; return; }
+      if (/KL[İI]N[İI][ĞG][İI]|SERV[İI]S[İI]/.test(up) && !icapCellDates(up).length) { flush(); mode = 'klinik'; return; }
+      if (mode === 'poli') return;
+      if (/^\s*(NOT|RAPORLAR)\s*:/.test(up)) { flush(); return; }
+      var dc = cells.filter(function (c) { return icapCellDates(c.s).length; });
+      if (dc.length && dc.length * 2 >= cells.length) {
+        flush();
+        pend = dc.map(function (c) { var d = icapCellDates(c.s); return { cx: c.cx, s: d.length > 1 ? d[0] : null, e: d.length > 1 ? d[1] : d[0], names: [] }; });
+        return;
+      }
+      if (!pend) return;
+      cells.forEach(function (c) {
+        if (icapCellDates(c.s).length) return;
+        var best = null, bd = Infinity; pend.forEach(function (p) { var dd = Math.abs(p.cx - c.cx); if (dd < bd) { bd = dd; best = p; } });
+        if (best) best.names.push(String(c.s).replace(/\s+/g, ' ').trim());
+      });
+    });
+    flush();
+    // eksik/bozuk başlangıç tarihi: bir önceki haftanın bitişi (yoksa bitişten 7 gün önce)
+    found.sort(function (a, b) { return (a.e < b.e ? -1 : 1); });
+    for (var i = 0; i < found.length; i++) {
+      var w = found[i];
+      if (!w.s || w.s >= w.e) w.s = (i && found[i - 1].e < w.e) ? found[i - 1].e : icapAddDays(w.e, -7);
+    }
+    return { weeks: found, polSeen: polSeen };
+  }
+  async function icapRowsDocx(buf) {
+    if (typeof JSZip === 'undefined') await ojLoadScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js', function () { return typeof window.JSZip !== 'undefined'; });
+    var zip = await JSZip.loadAsync(buf), f = zip.file('word/document.xml'); if (!f) throw new Error('Word dosyasının içi okunamadı.');
+    var xml = new DOMParser().parseFromString(await f.async('string'), 'application/xml');
+    var W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+    var txt = function (el) { return [].slice.call(el.getElementsByTagNameNS(W, 'p')).map(function (p) { return [].slice.call(p.getElementsByTagNameNS(W, 't')).map(function (t) { return t.textContent; }).join(''); }).join('\n'); };
+    var body = xml.getElementsByTagNameNS(W, 'body')[0], rows = [];
+    var walk = function (node) {
+      [].slice.call(node.childNodes).forEach(function (ch) {
+        if (ch.namespaceURI !== W) return;
+        if (ch.localName === 'p') rows.push([{ s: txt({ getElementsByTagNameNS: function (ns, n) { return n === 'p' ? [ch] : []; } }), cx: 0 }]);
+        else if (ch.localName === 'tbl') {
+          [].slice.call(ch.childNodes).filter(function (r) { return r.localName === 'tr'; }).forEach(function (tr) {
+            var cx = 0;
+            rows.push([].slice.call(tr.childNodes).filter(function (c) { return c.localName === 'tc'; }).map(function (tc) {
+              var span = tc.getElementsByTagNameNS(W, 'gridSpan')[0], n = span ? (+span.getAttributeNS(W, 'val') || +span.getAttribute('w:val') || 1) : 1;
+              var cell = { s: txt(tc), cx: cx + (n - 1) / 2 }; cx += n; return cell;
+            }));
+          });
+        } else if (ch.localName === 'sdt' || ch.localName === 'sdtContent') walk(ch);
+      });
+    };
+    walk(body);
+    return rows;
+  }
+  async function icapRowsXlsx(buf) {
+    await ojLoadScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js', function () { return typeof window.XLSX !== 'undefined'; });
+    var wb = XLSX.read(buf, { type: 'array', cellDates: false }), rows = [];
+    wb.SheetNames.forEach(function (sn) {
+      XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: false, defval: '' }).forEach(function (r) { rows.push(r.map(function (v, i) { return { s: String(v == null ? '' : v), cx: i }; })); });
+    });
+    return rows;
+  }
+  // Konumlu sözcüklerden (PDF metni / OCR) satır ve hücre
+  function icapRowsFromItems(items) {
+    items = items.filter(function (t) { return t.s && t.s.trim(); });
+    if (!items.length) return [];
+    var hs = items.map(function (t) { return t.h; }).sort(function (a, b) { return a - b; }), H = hs[Math.floor(hs.length / 2)] || 10;
+    items.sort(function (a, b) { return a.y - b.y || a.x - b.x; });
+    var lines = [];
+    items.forEach(function (t) {
+      var L = null, bd = H * 0.55; lines.forEach(function (l) { var d = Math.abs(l.y - t.y); if (d < bd) { bd = d; L = l; } });
+      if (!L) { L = { y: t.y, it: [] }; lines.push(L); } L.it.push(t); L.y = L.it.reduce(function (a, x) { return a + x.y; }, 0) / L.it.length;
+    });
+    lines.sort(function (a, b) { return a.y - b.y; });
+    return lines.map(function (L) {
+      L.it.sort(function (a, b) { return a.x - b.x; });
+      var cells = [], cur = null;
+      L.it.forEach(function (t) {
+        if (cur && t.x - cur.x1 < H * 1.1) { cur.s += ' ' + t.s.trim(); cur.x1 = t.x + t.w; }
+        else { cur = { s: t.s.trim(), x0: t.x, x1: t.x + t.w }; cells.push(cur); }
+      });
+      return cells.map(function (c) { return { s: c.s, cx: (c.x0 + c.x1) / 2 }; });
+    });
+  }
+  async function icapRowsPdf(buf) {
+    var lib = await ojPdfjs(), pdf = await lib.getDocument({ data: new Uint8Array(buf) }).promise, items = [], off = 0;
+    for (var p = 1; p <= pdf.numPages; p++) {
+      var page = await pdf.getPage(p), vh = page.view[3] - page.view[1], tc = await page.getTextContent();
+      tc.items.forEach(function (it) { var tr = it.transform, h = Math.hypot(tr[2], tr[3]) || it.height || 10; items.push({ s: it.str, x: tr[4], y: off + vh - tr[5], w: it.width, h: h }); });
+      off += vh + 50;
+    }
+    return icapRowsFromItems(items);
+  }
+  async function icapRowsImage(file) {
+    await ojLoadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js', function () { return typeof window.Tesseract !== 'undefined'; });
+    var worker = await window.Tesseract.createWorker('tur');
+    try {
+      var res = await worker.recognize(file), words = (res && res.data && res.data.words) || [];
+      return icapRowsFromItems(words.map(function (wd) { var b = wd.bbox; return { s: wd.text, x: b.x0, y: (b.y0 + b.y1) / 2, w: b.x1 - b.x0, h: b.y1 - b.y0 }; }));
+    } finally { try { await worker.terminate(); } catch (e) {} }
+  }
+  // --- Pencere
+  // İlk açılışta (hiç kayıt yokken) bilinen öğretim üyeleri hazır gelir; unvan ve adlar düzenlenebilir
+  var ICAP_SEED = [['Doç. Dr.', 'Fettah Eren'], ['Prof. Dr.', 'Gökhan Özdemir'], ['Prof. Dr.', 'A. Hakan Ekmekçi'], ['Prof. Dr.', 'Şerefnur Öztürk'],
+    ['Prof. Dr.', 'Recep Aygül'], ['Prof. Dr.', 'Haluk Gümüş'], ['Dr. Öğr. Üyesi', 'Cihat Özgüncü']];
+  function icapDraft() {
+    if (!S.icapDraft) {
+      S.icapDraft = JSON.parse(JSON.stringify(icapData()));
+      if (!(S.icap && S.icap.row) && !S.icapDraft.faculty.length) {
+        S.icapDraft.faculty = ICAP_SEED.map(function (x, i) { return { id: 'f0' + i, title: x[0], name: x[1] }; });
+        S.icapDirty = true;
+      }
+    }
+    return S.icapDraft;
+  }
+  function openIcap() {
+    if (!S.isAdmin) return openLogin(function () { openIcap(); });
+    S.icapDraft = null; S.icapDirty = false; S.icapImport = null; S.icapLoaded = false;
+    ensureModal('ncIcapModal', '<div class="modal-content nc-icap-modal"><div class="modal-header"><h2><i class="fas fa-user-tie" style="color:#0f766e"></i> İcapçı Öğretim Üyesi</h2><span class="close-modal" onclick="NobetCloud.icapClose()">&times;</span></div><div id="ncIcapBody"><div class="nc-empty"><i class="fas fa-spinner fa-spin"></i> Yükleniyor…</div></div></div>');
+    $('ncIcapModal').style.zIndex = 4000;
+    show('ncIcapModal');
+    loadIcap().then(function () { S.icapLoaded = true; renderIcap(); });
+  }
+  function icapClose() {
+    if (!S.icapDirty) return NobetCloud.close('ncIcapModal');
+    C.dialog({ title: 'Kaydedilmemiş değişiklik', message: 'İcapçı öğretim üyesi listesinde kaydedilmemiş değişiklikler var. Kaydetmeden kapatılsın mı?', okText: 'Kaydetmeden kapat', cancelText: 'Geri dön' })
+      .then(function (ok) { if (ok) { S.icapDirty = false; S.icapDraft = null; NobetCloud.close('ncIcapModal'); } });
+  }
+  function icapCoverage(v) {
+    if (!v.weeks.length) return null;
+    var s = v.weeks[0].s, e = v.weeks[v.weeks.length - 1].e;
+    return { s: s, last: icapAddDays(e, -1) };
+  }
+  function renderIcap() {
+    var box = $('ncIcapBody'); if (!box || !S.icapLoaded) return;
+    var d = icapDraft(), cov = icapCoverage(d), today = new Date(), pad = function (x) { return String(x).padStart(2, '0'); };
+    var tIso = today.getFullYear() + '-' + pad(today.getMonth() + 1) + '-' + pad(today.getDate());
+    var facOpts = function (sel) { return '<option value="">— seçin —</option>' + d.faculty.map(function (f) { return '<option value="' + esc(f.id) + '"' + (f.id === sel ? ' selected' : '') + '>' + esc(icapLabel(f)) + '</option>'; }).join(''); };
+    var h = '<p class="nc-hint"><i class="fas fa-info-circle"></i> Öğretim üyesi icap listesini (Word, Excel, PDF ya da resim) yükleyin. Dosyadaki <b>Kliniği</b> tablosu okunur; <b>Polikliniği</b> tablosu dikkate alınmaz. ' +
+      'Nöbet Word, PNG ve PDF çıktılarındaki <b>İcapçı Öğretim Üyesi</b> sütunu buradan doldurulur. Değişiklikler en altta <b>Kaydet</b> deyince kaydedilir.</p>';
+    // Kapsam ve uyarı
+    if (cov) {
+      var left = Math.round((new Date(+cov.last.slice(0, 4), +cov.last.slice(5, 7) - 1, +cov.last.slice(8, 10)) - new Date(today.getFullYear(), today.getMonth(), today.getDate())) / 86400000);
+      h += '<div class="nc-icap-cov' + (left < 0 ? ' bad' : left <= 30 ? ' warn' : '') + '"><i class="fas ' + (left < 0 ? 'fa-exclamation-triangle' : 'fa-calendar-check') + '"></i> Kayıtlı icap listesi: <b>' + isoToTr(cov.s) + ' – ' + isoToTr(cov.last) + '</b>' +
+        (left < 0 ? ' · liste bitti; yeni icap listesini yükleyin ya da hafta ekleyin.' : left <= 30 ? ' · liste ' + (left ? left + ' gün sonra' : 'bugün') + ' bitiyor; yeni listeyi yüklemeyi unutmayın.' : '') +
+        (d.source && d.source.file ? '<br><small>Son yüklenen dosya: ' + esc(d.source.file) + (d.source.at ? ' (' + esc(C.fmtDate(d.source.at.slice(0, 10))) + ')' : '') + '</small>' : '') + '</div>';
+    } else h += '<div class="nc-icap-cov bad"><i class="fas fa-exclamation-triangle"></i> Kayıtlı icap listesi yok. Dosya yükleyin ya da hafta ekleyin.</div>';
+    h += '<div class="nc-toolbar"><label class="btn btn-primary" style="cursor:pointer;background:#0f766e;border-color:#0f766e"><i class="fas fa-file-upload"></i> İcap listesi yükle (Word, Excel, PDF, resim)' +
+      '<input type="file" accept=".docx,.xlsx,.xls,.csv,.pdf,.png,.jpg,.jpeg,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf,image/*" style="display:none" onchange="NobetCloud.icapFile(this)"></label>' +
+      '<span id="ncIcapStatus" class="nc-oj-status"></span></div>';
+    // İçe aktarma önizlemesi
+    var imp = S.icapImport;
+    if (imp) {
+      h += '<div class="nc-subbox nc-icap-imp"><h3 class="nc-h3" style="margin-top:0"><i class="fas fa-file-import"></i> Dosyadan okunan haftalar <span class="nc-count">' + imp.weeks.length + '</span></h3>' +
+        '<p class="nc-hint" style="margin:0 0 6px">' + esc(imp.file) + (imp.how === 'ocr' ? ' · resimden okundu, lütfen her satırı kontrol edin' : imp.how === 'pdf' ? ' · PDF yazılarından okundu, lütfen kontrol edin' : '') +
+        (imp.newFac ? ' · listede olmayan ' + imp.newFac + ' öğretim üyesi aşağıdaki listeye eklendi; unvan ve adlarını kontrol edin.' : '') + '</p>' +
+        '<div class="nc-icap-wl">' + imp.weeks.map(function (w, i) {
+          return '<div class="nc-icap-w"><span class="nc-icap-dt">' + isoToTr(w.s) + ' – ' + isoToTr(w.e) + '</span><small class="nc-icap-raw" title="Dosyadaki yazı">' + esc(w.raw) + '</small>' +
+            '<select class="nc-input" onchange="NobetCloud.icapImpSet(' + i + ',this.value)">' + facOpts(w.f) + '</select></div>';
+        }).join('') + '</div>' +
+        '<div class="nc-row-end" style="margin-top:8px"><button class="btn btn-ghost nc-ghost" onclick="NobetCloud.icapImpCancel()">Vazgeç</button>' +
+        '<button class="btn btn-success" onclick="NobetCloud.icapImpApply()"><i class="fas fa-check"></i> Bu haftaları listeye al</button></div></div>';
+    }
+    // Öğretim üyeleri
+    h += '<h3 class="nc-h3">Öğretim üyeleri <span class="nc-count">' + d.faculty.length + '</span></h3><div class="nc-icap-fl">' +
+      (d.faculty.length ? d.faculty.map(function (f) {
+        var used = d.weeks.filter(function (w) { return w.f === f.id; }).length;
+        return '<div class="nc-icap-f"><select class="nc-input nc-icap-title" data-f="' + esc(f.id) + '" onchange="NobetCloud.icapFac(this.getAttribute(\'data-f\'),\'title\',this.value)">' +
+          ICAP_TITLES.concat(ICAP_TITLES.indexOf(f.title) < 0 ? [f.title] : []).map(function (t) { return '<option value="' + esc(t) + '"' + (t === f.title ? ' selected' : '') + '>' + (t ? esc(t) : '(unvansız)') + '</option>'; }).join('') + '</select>' +
+          '<input class="nc-input" maxlength="80" value="' + esc(f.name) + '" data-f="' + esc(f.id) + '" onchange="NobetCloud.icapFac(this.getAttribute(\'data-f\'),\'name\',this.value)">' +
+          '<small class="nc-muted" title="Atandığı hafta sayısı">' + used + ' hafta</small>' +
+          '<button type="button" class="nc-pc-pen nc-pc-del" title="Öğretim üyesini çıkar" data-f="' + esc(f.id) + '" onclick="NobetCloud.icapFacDel(this.getAttribute(\'data-f\'))"><i class="fas fa-trash"></i></button></div>';
+      }).join('') : '<div class="nc-empty">Henüz öğretim üyesi yok. İcap listesini yükleyince otomatik eklenir ya da aşağıdan ekleyin.</div>') + '</div>' +
+      '<div class="nc-toolbar" style="margin-top:6px"><select class="nc-input nc-icap-title" id="ncIcapNewT">' + ICAP_TITLES.map(function (t) { return '<option value="' + esc(t) + '">' + (t ? esc(t) : '(unvansız)') + '</option>'; }).join('') + '</select>' +
+      '<input class="nc-input" id="ncIcapNewN" maxlength="80" placeholder="Ad Soyad" onkeydown="if(event.key===\'Enter\')NobetCloud.icapFacAdd()">' +
+      '<button type="button" class="btn btn-success" onclick="NobetCloud.icapFacAdd()"><i class="fas fa-plus"></i> Öğretim üyesi ekle</button></div>';
+    // Haftalar
+    h += '<h3 class="nc-h3">İcap haftaları <span class="nc-count">' + d.weeks.length + '</span></h3>' +
+      '<p class="nc-hint" style="margin:0 0 6px">Her hafta başlangıç günü (pazartesi 08:00) ile bitiş günü arasındadır; bitiş günü sonraki haftanın hocasına aittir.</p>' +
+      '<div class="nc-icap-wl">' + (d.weeks.length ? d.weeks.map(function (w, i) {
+        var now = tIso >= w.s && tIso < w.e;
+        return '<div class="nc-icap-w' + (now ? ' now' : '') + (!w.f ? ' empty' : '') + '"><span class="nc-icap-dt">' + isoToTr(w.s) + ' – ' + isoToTr(w.e) + (now ? ' <em>bu hafta</em>' : '') + '</span>' +
+          '<select class="nc-input" onchange="NobetCloud.icapWeekSet(' + i + ',this.value)">' + facOpts(w.f) + '</select>' +
+          '<button type="button" class="nc-pc-pen nc-pc-del" title="Haftayı sil" onclick="NobetCloud.icapWeekDel(' + i + ')"><i class="fas fa-trash"></i></button></div>';
+      }).join('') : '<div class="nc-empty">Kayıtlı hafta yok.</div>') + '</div>' +
+      '<div class="nc-toolbar" style="margin-top:6px"><button type="button" class="btn btn-dark" onclick="NobetCloud.icapWeekAdd()"><i class="fas fa-plus"></i> Hafta ekle</button></div>';
+    h += '<div class="nc-row-end" style="margin-top:12px"><button class="btn btn-ghost nc-ghost" onclick="NobetCloud.icapClose()">Kapat</button>' +
+      '<button class="btn btn-primary" onclick="NobetCloud.icapSave()"' + (S.icapDirty ? '' : ' disabled') + '><i class="fas fa-save"></i> Kaydet</button></div>';
+    var sc = box.closest('.modal-content'), top = sc ? sc.scrollTop : 0;
+    box.innerHTML = h;
+    if (sc) sc.scrollTop = top;
+  }
+  function icapNewId() { return 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function icapFac(id, k, val) {
+    var d = icapDraft(), f = d.faculty.filter(function (x) { return x.id === id; })[0]; if (!f) return;
+    val = String(val || '').replace(/\s+/g, ' ').trim();
+    if (k === 'name' && !val) { renderIcap(); return; }
+    f[k] = val; S.icapDirty = true; renderIcap();
+  }
+  function icapFacAdd() {
+    var n = $('ncIcapNewN'), t = $('ncIcapNewT'), name = n ? n.value.replace(/\s+/g, ' ').trim() : '';
+    if (name.length < 3) { toast('Ad soyad yazın', 'warn'); return; }
+    var d = icapDraft(), p = icapParseName(name) || { title: '', name: name };
+    if (icapFindFaculty(d.faculty, p.name)) { alertBox('Zaten var', p.name + ' listede zaten var.'); return; }
+    d.faculty.push({ id: icapNewId(), title: (t && t.value) || p.title, name: p.name }); S.icapDirty = true; renderIcap();
+  }
+  function icapFacDel(id) {
+    var d = icapDraft(), f = d.faculty.filter(function (x) { return x.id === id; })[0]; if (!f) return;
+    var used = d.weeks.filter(function (w) { return w.f === id; }).length;
+    C.dialog({ title: 'Öğretim üyesi çıkarılsın mı?', message: icapLabel(f) + ' listeden çıkarılacak.' + (used ? ' Atandığı ' + used + ' hafta boş kalacak (başka bir hoca seçebilirsiniz).' : '') + ' Kaydet\'e basınca kesinleşir.', okText: 'Çıkar', cancelText: 'Vazgeç' })
+      .then(function (ok) { if (!ok) return; d.faculty = d.faculty.filter(function (x) { return x.id !== id; }); d.weeks.forEach(function (w) { if (w.f === id) w.f = ''; }); S.icapDirty = true; renderIcap(); });
+  }
+  function icapWeekSet(i, fid) { var d = icapDraft(); if (!d.weeks[i]) return; d.weeks[i].f = fid; S.icapDirty = true; renderIcap(); }
+  function icapWeekDel(i) {
+    var d = icapDraft(), w = d.weeks[i]; if (!w) return;
+    C.dialog({ title: 'Hafta silinsin mi?', message: isoToTr(w.s) + ' – ' + isoToTr(w.e) + ' haftası listeden çıkarılacak. Kaydet\'e basınca kesinleşir.', okText: 'Sil', cancelText: 'Vazgeç' })
+      .then(function (ok) { if (!ok) return; d.weeks.splice(i, 1); S.icapDirty = true; renderIcap(); });
+  }
+  // Hafta ekle: başlangıç günü sorulur (son haftanın bitişi önerilir), bitiş 7 gün sonrası
+  function icapWeekAdd() {
+    var d = icapDraft(), last = d.weeks.length ? d.weeks[d.weeks.length - 1].e : '';
+    datePick({ title: 'Haftanın başlangıç günü', value: last || '', onPick: function (iso) {
+      if (!iso) return;
+      var e = icapAddDays(iso, 7), clash = d.weeks.filter(function (w) { return iso < w.e && e > w.s; });
+      var go = function () {
+        d.weeks = d.weeks.filter(function (w) { return !(iso < w.e && e > w.s); });
+        d.weeks.push({ s: iso, e: e, f: '' }); d.weeks.sort(function (a, b) { return a.s < b.s ? -1 : 1; }); S.icapDirty = true; renderIcap();
+        toast(isoToTr(iso) + ' – ' + isoToTr(e) + ' haftası eklendi; hocasını seçin', 'ok');
+      };
+      if (clash.length) C.dialog({ title: 'Çakışan hafta var', message: isoToTr(iso) + ' – ' + isoToTr(e) + ' aralığı ' + clash.map(function (w) { return isoToTr(w.s) + ' – ' + isoToTr(w.e); }).join(', ') + ' ile çakışıyor. Çakışan haftalar yerine bu hafta eklensin mi?', okText: 'Evet', cancelText: 'Vazgeç' }).then(function (ok) { if (ok) go(); });
+      else go();
+    } });
+  }
+  async function icapFile(inp) {
+    var f = inp && inp.files && inp.files[0]; if (inp) inp.value = ''; if (!f) return;
+    var st = $('ncIcapStatus'), nm = f.name.toLowerCase(), how = 'data';
+    if (st) st.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Dosya okunuyor…';
+    try {
+      var rows;
+      if (/\.docx$/.test(nm)) rows = await icapRowsDocx(await f.arrayBuffer());
+      else if (/\.(xlsx|xls|csv)$/.test(nm)) rows = await icapRowsXlsx(await f.arrayBuffer());
+      else if (/\.pdf$/.test(nm) || f.type === 'application/pdf') { rows = await icapRowsPdf(await f.arrayBuffer()); how = 'pdf'; }
+      else if (/\.(png|jpe?g)$/.test(nm) || /^image\//.test(f.type)) { if (st) st.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Resimden okunuyor (ilk seferde biraz sürebilir)…'; rows = await icapRowsImage(f); how = 'ocr'; }
+      else if (/\.doc$/.test(nm)) throw new Error('Eski Word biçimi (.doc) okunamıyor. Dosyayı Word\'de açıp "Farklı Kaydet → Word Belgesi (.docx)" ile kaydedip yükleyin.');
+      else throw new Error('Desteklenen dosyalar: Word (.docx), Excel (.xlsx), PDF, PNG, JPG.');
+      var r = icapWeeksFromRows(rows);
+      if (!r.weeks.length) throw new Error('Dosyada "Kliniği" icap tablosu (tarih aralıkları ve hoca adları) bulunamadı.');
+      var d = icapDraft(), newFac = 0;
+      r.weeks.forEach(function (w) {
+        var p = icapParseName(w.raw); w.f = '';
+        if (!p) return;
+        var ex = icapFindFaculty(d.faculty, p.name);
+        if (!ex) { ex = { id: icapNewId(), title: p.title, name: p.name }; d.faculty.push(ex); newFac++; }
+        w.f = ex.id;
+      });
+      if (newFac) S.icapDirty = true;
+      S.icapImport = { file: f.name, how: how, weeks: r.weeks, newFac: newFac };
+      renderIcap();
+      var s2 = $('ncIcapStatus'); if (s2) s2.innerHTML = '<span class="nc-oj-ok"><i class="fas fa-check-circle"></i> ' + r.weeks.length + ' hafta okundu' + (r.polSeen ? ' (Poliklinik tablosu dikkate alınmadı)' : '') + '. Kontrol edip "Bu haftaları listeye al" deyin.</span>';
+    } catch (e) { if (st) st.innerHTML = ''; alertBox('Okunamadı', (e && e.message) || String(e)); }
+  }
+  function icapImpSet(i, fid) { if (S.icapImport && S.icapImport.weeks[i]) S.icapImport.weeks[i].f = fid; }
+  function icapImpCancel() { S.icapImport = null; renderIcap(); }
+  function icapImpApply() {
+    var imp = S.icapImport; if (!imp) return;
+    var d = icapDraft(), s = imp.weeks[0].s, e = imp.weeks[imp.weeks.length - 1].e;
+    var over = d.weeks.filter(function (w) { return w.s < e && w.e > s; });
+    var go = function () {
+      d.weeks = d.weeks.filter(function (w) { return !(w.s < e && w.e > s); }).concat(imp.weeks.map(function (w) { return { s: w.s, e: w.e, f: w.f || '' }; }));
+      d.weeks.sort(function (a, b) { return a.s < b.s ? -1 : 1; });
+      d.source = { file: imp.file, at: new Date().toISOString() };
+      S.icapImport = null; S.icapDirty = true; renderIcap();
+      toast('Haftalar listeye alındı; en altta Kaydet\'e basın', 'ok');
+    };
+    if (over.length) C.dialog({ title: 'Mevcut haftalar değişecek', message: isoToTr(s) + ' – ' + isoToTr(e) + ' arasında kayıtlı ' + over.length + ' hafta var. Bunların yerine dosyadaki haftalar alınsın mı?', okText: 'Evet', cancelText: 'Vazgeç' }).then(function (ok) { if (ok) go(); });
+    else go();
+  }
+  function icapSave() {
+    var d = icapNorm(icapDraft());
+    var empty = d.weeks.filter(function (w) { return !w.f; }).length, cov = icapCoverage(d);
+    if (S.icapImport) { alertBox('Önce haftaları alın', 'Dosyadan okunan haftaları "Bu haftaları listeye al" ile alın ya da "Vazgeç" deyin.'); return; }
+    var msg = d.faculty.length + ' öğretim üyesi, ' + d.weeks.length + ' hafta' + (cov ? ' (' + isoToTr(cov.s) + ' – ' + isoToTr(cov.last) + ')' : '') + ' kaydedilecek.' + (empty ? '\n\n' + empty + ' haftada hoca seçilmedi; bu haftalar çıktılarda boş kalır.' : '');
+    C.dialog({ title: 'İcapçı listesi kaydedilsin mi?', message: msg, okText: 'Kaydet', cancelText: 'Vazgeç' }).then(async function (ok) {
+      if (!ok) return;
+      var c = C.getClient(), row = S.icap && S.icap.row;
+      var r = row ? await c.from('app_settings').update({ value: d }).eq('key', 'oncall_faculty').eq('version', row.version).select()
+                  : await c.from('app_settings').insert({ key: 'oncall_faculty', value: d }).select();
+      if (r.error || !r.data || !r.data.length) { alertBox('Kaydedilemedi', r.error ? C.friendlyError(r.error) : 'Liste başka bir oturumda değişti; güncel hâli yüklendi.'); S.icapDirty = false; S.icapDraft = null; return loadIcap(); }
+      S.icap = { row: r.data[0], value: d }; S.icapDraft = null; S.icapDirty = false;
+      try { localStorage.setItem(ICAP_CACHE, JSON.stringify(d)); } catch (e) {}
+      toast('İcapçı listesi kaydedildi', 'ok'); renderIcap(); icapWarnRefresh();
+    });
+  }
+
   // ------------------------------------------------------------------ Görev Yeri Sayacı (app_settings 'place_counter', yalnızca yönetici)
   // Her asistanın hangi görev yerinde kaç ay çalıştığı. Toplam = elle girilen düzeltme + programdan otomatik alınan aylar.
   // value = { base: {asistanId: {yer: sayı}}, adj: {asistanId: {'g:<id>': sayı}}, months: {'YYYY-MM': {asistanId: [yer]}},
@@ -2836,6 +3336,12 @@
       w.document.close();
     }
   }
+  function pcStartPick(id) {
+    var v = S.pc && S.pc.value; if (!v) return;
+    var a = findAs(id), y = new Date().getFullYear();
+    datePick({ title: (a ? a.full_name + ' · ' : '') + 'başlangıç tarihi', value: v.start[id] || '', allowClear: true, minYear: y - 15, maxYear: y + 1,
+      onPick: function (iso) { pcSetStart(id, iso); } });
+  }
   function pcSetStart(id, val) {
     val = String(val || '');
     if (val && !/^\d{4}-\d{2}-\d{2}$/.test(val)) return;
@@ -2911,9 +3417,8 @@
     }).join('') + '<th class="nc-pc-tot">Toplam</th></tr></thead><tbody>' + list.map(function (a) {
       var tn = pcTenure(v.start[a.id]), sv = v.start[a.id] || '';
       return '<tr><th class="nc-pc-name"><span class="nc-pc-nm">' + esc(a.full_name) + '</span><button type="button" class="nc-pc-out" data-a="' + esc(a.id) + '" title="Bu asistanı yalnız sayaçtan çıkar (program etkilenmez)" onclick="NobetCloud.pcHideA(this.getAttribute(\'data-a\'),true)"><i class="fas fa-user-minus"></i></button>' +
-        '<label class="nc-pc-ten' + (tn ? '' : ' empty') + '" title="' + esc(tn ? tn.title + ' · değiştirmek için dokunun' : 'Asistanlığa başlama tarihini girin') + '">' +
-        esc(tn ? tn.text : 'başlangıç tarihi girin') +
-        '<input type="date" value="' + esc(sv) + '" data-a="' + esc(a.id) + '" aria-label="' + esc(a.full_name + ' başlangıç tarihi') + '" onclick="try{this.showPicker()}catch(e){}" onchange="NobetCloud.pcStart(this.getAttribute(\'data-a\'),this.value)"></label></th>' + cols.map(function (c) {
+        '<button type="button" class="nc-pc-ten' + (tn ? '' : ' empty') + '" data-a="' + esc(a.id) + '" aria-label="' + esc(a.full_name + ' başlangıç tarihi' + (sv ? ' ' + isoToTr(sv) : '')) + '" title="' + esc(tn ? tn.title + ' · değiştirmek için dokunun' : 'Asistanlığa başlama tarihini girin') + '" onclick="NobetCloud.pcStartPick(this.getAttribute(\'data-a\'))">' +
+        esc(tn ? tn.text : 'başlangıç tarihi girin') + '</button></th>' + cols.map(function (c) {
         var t = pcTotal(v, a.id, c), au = pcAuto(v, a.id, c.members);
         return '<td><input class="nc-pc-in" inputmode="decimal" maxlength="5" value="' + pcFmt(t) + '" placeholder="0" data-a="' + esc(a.id) + '" data-c="' + esc(c.key) + '"' +
           ' title="' + esc(a.full_name + ' · ' + c.name + (au ? ' · otomatik eklenen: ' + au + ' ay' : '')) + '"' +
@@ -3281,7 +3786,8 @@
     h += '<div class="nc-toolbar"><button class="btn btn-dark" onclick="NobetCloud.toggleAsList()"><i class="fas ' + (S.showAsList ? 'fa-chevron-up' : 'fa-chevron-down') + '"></i> Asistan Listesi <span class="nc-count" style="background:#fff;color:#0f172a">' + list.length + '</span></button>' +
       '<button class="btn btn-dark" onclick="NobetCloud.toggleSeniority()"><i class="fas ' + (S.showSeniority ? 'fa-chevron-up' : 'fa-sort-amount-down') + '"></i> Kıdem Düzenle</button>' +
       '<button class="btn" style="background:#0ea5e9;color:#fff" onclick="NobetCloud.openPlaceCounter()" title="Her asistanın hangi görev yerinde kaç ay çalıştığı ve kaç aylık olduğu"><i class="fas fa-table"></i> Görev Yerleri ve Süresi</button>' +
-      '<button class="btn" style="background:#db2777;color:#fff" onclick="NobetCloud.openMilk()" title="Süt izninde olan asistanlar ve mesaiden çıkış saatleri"><i class="fas fa-baby"></i> Süt İzni</button></div>';
+      '<button class="btn" style="background:#db2777;color:#fff" onclick="NobetCloud.openMilk()" title="Süt izninde olan asistanlar ve mesaiden çıkış saatleri"><i class="fas fa-baby"></i> Süt İzni</button>' +
+      '<button class="btn" style="background:#0f766e;color:#fff" onclick="NobetCloud.openIcap()" title="Haftalık icapçı öğretim üyesi listesi; nöbet çıktılarındaki İcapçı Öğretim Üyesi sütunu"><i class="fas fa-user-tie"></i> İcapçı Öğretim Üyesi</button></div>';
     if (S.showSeniority) h += '<div class="nc-subbox" style="margin-bottom:10px"><h3 class="nc-h3" style="margin-top:0">Kıdem Sırası</h3>' + renderSeniority() + '</div>';
     if (S.showAsList) {
       h += '<div class="nc-subbox">' +
@@ -4844,7 +5350,17 @@
       '.nc-pc-table .nc-pc-name{position:sticky;left:0;background:#fff;z-index:1;text-align:left;font-weight:600;padding:4px 10px;max-width:180px;overflow:hidden;text-overflow:ellipsis}',
       '.nc-pc-table thead .nc-pc-name{z-index:3;background:#f1f5f9}.nc-pc-table tbody tr:hover td,.nc-pc-table tbody tr:hover .nc-pc-name{background:#f8fafc}',
       '.nc-pc-nm{display:inline}.nc-pc-ten{position:relative;display:table;color:#dc2626;font-style:italic;font-weight:400;font-size:.74rem;cursor:pointer;line-height:1.2}',
-      '.nc-pc-ten.empty{color:#94a3b8}.nc-pc-ten:hover{text-decoration:underline}.nc-pc-ten input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;border:0;padding:0}',
+      '.nc-pc-ten.empty{color:#94a3b8}.nc-pc-ten:hover{text-decoration:underline}button.nc-pc-ten{background:none;border:0;padding:2px 0;margin:0;text-align:left;font-family:inherit;min-height:22px}',
+      '.nc-dp-bar{display:flex;gap:6px;align-items:center;margin-bottom:8px}.nc-dp-sel{flex:1;min-width:0;padding:6px 8px}.nc-dp-grid{gap:4px}',
+      '.nc-dp-day{border:1px solid #e2e8f0;background:#fff;border-radius:8px;min-height:40px;font:inherit;font-weight:700;cursor:pointer;color:#0f172a}.nc-dp-day:hover{border-color:var(--primary)}',
+      '.nc-dp-day.today{border-color:#0ea5e9;color:#0369a1}.nc-dp-day.sel{background:var(--primary);border-color:var(--primary);color:#fff}',
+      '.nc-icap-modal{width:780px!important;max-width:97%!important}.nc-icap-cov{border:1px solid #99f6e4;background:#f0fdfa;color:#115e59;border-radius:10px;padding:8px 12px;margin:0 0 10px;font-size:.9rem}',
+      '.nc-icap-cov.warn{border-color:#fcd34d;background:#fffbeb;color:#92400e}.nc-icap-cov.bad{border-color:#fca5a5;background:#fef2f2;color:#991b1b}',
+      '.nc-icap-fl,.nc-icap-wl{display:flex;flex-direction:column;gap:5px}.nc-icap-f,.nc-icap-w{display:flex;gap:6px;align-items:center;flex-wrap:wrap;border:1px solid #e2e8f0;border-radius:10px;padding:5px 8px;background:#fff}',
+      '.nc-icap-f .nc-input,.nc-icap-w .nc-input{padding:5px 8px;margin:0}.nc-icap-f input.nc-input{flex:1;min-width:150px}.nc-icap-title{width:auto;max-width:150px}',
+      '.nc-icap-w select.nc-input{flex:1;min-width:170px}.nc-icap-dt{font-weight:700;font-size:.88rem;min-width:170px;color:#0f172a}.nc-icap-dt em{color:#0f766e;font-style:normal;font-size:.75rem;margin-left:4px}',
+      '.nc-icap-w.now{border-color:#0f766e;background:#f0fdfa}.nc-icap-w.empty{border-color:#fca5a5}.nc-icap-raw{color:#64748b;font-style:italic;min-width:120px}.nc-icap-imp{border:1px dashed #0f766e;background:#f8fffd;border-radius:12px;padding:10px 12px;margin:8px 0}',
+      '.nc-icap-warn{border:1px solid #fca5a5;background:#fef2f2;color:#991b1b;border-radius:10px;padding:10px 12px;margin:10px 0;font-size:.92rem;line-height:1.5}.nc-icap-addbtn{margin-left:6px;padding:4px 10px;font-size:.85rem}',
       '.nc-pc-table .nc-pc-tot{position:sticky;right:0;background:#fef3c7;font-weight:800;min-width:56px;z-index:1}.nc-pc-table thead .nc-pc-tot{z-index:3;background:#fde68a}',
       '.nc-pc-exp{display:inline-flex;flex-wrap:wrap;gap:6px;margin-left:auto}',
       '.nc-pc-cols{display:flex;flex-direction:column;gap:4px}.nc-pc-colrow{display:flex;align-items:center;gap:8px;border:1px solid #e2e8f0;border-radius:8px;padding:5px 8px}',
@@ -4953,6 +5469,7 @@
     hookLocalAdders();
     hookSaveData();
     hookJokerExports();
+    hookIcapExports();
     gicoStart();
     var cache = cacheRead();
     if (cache) { applyDefinitions(cache, { fromCache: true }); setStatus('cache'); }
@@ -4994,6 +5511,9 @@
     _previewImport: function (rows, opts) { var old = S.msg.rows; S.msg.rows = rows; try { return planCalendarImport(false, opts); } finally { S.msg.rows = old; } },
     openPlaceCounter: openPlaceCounter, pcExport: pcExport, pcMoveCol: pcMoveCol, pcDraft: pcDraftSave, pcAddExtra: pcAddExtra, pcDelExtra: pcDelExtra, pcHideA: pcHideA,
     genderEdit: genderEdit, genderSet: genderSet,
+    openIcap: openIcap, icapClose: icapClose, icapFile: icapFile, icapImpSet: icapImpSet, icapImpCancel: icapImpCancel, icapImpApply: icapImpApply, icapSave: icapSave,
+    icapFac: icapFac, icapFacAdd: icapFacAdd, icapFacDel: icapFacDel, icapWeekSet: icapWeekSet, icapWeekDel: icapWeekDel, icapWeekAdd: icapWeekAdd, icapWarnRefresh: icapWarnRefresh,
+    datePick: datePick, dpSet: dpSet, dpMonth: dpMonth, dpTyped: dpTyped, dpSave: dpSave, dpPick: dpPick, pcStartPick: pcStartPick, parseTrDate: parseTrDate,
     openMilk: openMilk, milkPick: milkPick, milkTime: milkTime, milkSave: milkSave, milkCal: milkCal, milkMonth: milkMonth, milkBrush: milkBrush, milkDay: milkDay,
     openOldJoker: openOldJoker, ojFile: ojFile, ojSet: ojSet, ojRow: ojRow, ojExport: ojExport,
     pcExtraDraft: function (t) { S.pcExtraDraft = t; }, pcStart: pcSetStart, pcRenameCol: pcRenameCol, pcSet: pcSet, pcBlur: pcBlur, pcHide: pcHide, pcGroup: pcGroup, pcUngroup: pcUngroup,
