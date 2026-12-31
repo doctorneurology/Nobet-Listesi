@@ -4373,6 +4373,19 @@
     var r = await C.getClient().rpc('admin_reorder', { p_table: table, p_ids: ids });
     if (r.error) alertBox('Sıralama kaydedilemedi', C.friendlyError(r.error));
     await fetchDefinitions();
+    return !r.error;
+  }
+  // 3. Çalışma Yerleri'nde sürükle-bırak ile değişen görev yeri sırası Admin Paneli'ne (work_places) yazılır
+  function wpSaveOrder(names) {
+    if (!S.isAdmin) { toast('Sıra bu cihazda değişti; kalıcı olması için yönetici girişi gerekiyor', 'warn'); return openLogin(function () { wpSaveOrder(names); }); }
+    var all = (S.defs && S.defs.work_places) || [], act = all.filter(function (x) { return x.is_active; }).sort(byOrder), ids = [];
+    (names || []).forEach(function (n) { var u = act.filter(function (x) { return lc(x.name) === lc(n); })[0]; if (u && ids.indexOf(u.id) < 0) ids.push(u.id); });
+    act.forEach(function (x) { if (ids.indexOf(x.id) < 0) ids.push(x.id); });
+    if (!ids.length) return;
+    var cur = act.map(function (x) { return x.id; });
+    if (cur.join() === ids.join()) return;
+    var rest = all.filter(function (x) { return !x.is_active; }).sort(byOrder).map(function (x) { return x.id; });
+    saveOrder('work_places', ids.concat(rest)).then(function (ok) { if (ok) toast('Görev yeri sırası kaydedildi', 'ok'); });
   }
   function activeIds(table) {
     return (S.defs[table] || []).filter(function (x) { return x.is_active; }).sort(byOrder).map(function (x) { return x.id; });
@@ -5511,7 +5524,7 @@
     _previewImport: function (rows, opts) { var old = S.msg.rows; S.msg.rows = rows; try { return planCalendarImport(false, opts); } finally { S.msg.rows = old; } },
     openPlaceCounter: openPlaceCounter, pcExport: pcExport, pcMoveCol: pcMoveCol, pcDraft: pcDraftSave, pcAddExtra: pcAddExtra, pcDelExtra: pcDelExtra, pcHideA: pcHideA,
     genderEdit: genderEdit, genderSet: genderSet,
-    openIcap: openIcap, icapClose: icapClose, icapFile: icapFile, icapImpSet: icapImpSet, icapImpCancel: icapImpCancel, icapImpApply: icapImpApply, icapSave: icapSave,
+    wpSaveOrder: wpSaveOrder, openIcap: openIcap, icapClose: icapClose, icapFile: icapFile, icapImpSet: icapImpSet, icapImpCancel: icapImpCancel, icapImpApply: icapImpApply, icapSave: icapSave,
     icapFac: icapFac, icapFacAdd: icapFacAdd, icapFacDel: icapFacDel, icapWeekSet: icapWeekSet, icapWeekDel: icapWeekDel, icapWeekAdd: icapWeekAdd, icapWarnRefresh: icapWarnRefresh,
     datePick: datePick, dpSet: dpSet, dpMonth: dpMonth, dpTyped: dpTyped, dpSave: dpSave, dpPick: dpPick, pcStartPick: pcStartPick, parseTrDate: parseTrDate,
     openMilk: openMilk, milkPick: milkPick, milkTime: milkTime, milkSave: milkSave, milkCal: milkCal, milkMonth: milkMonth, milkBrush: milkBrush, milkDay: milkDay,

@@ -18,10 +18,10 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <!-- Supabase (merkezi tanımlar + Asistan İstek Mesajları). Bağlantı yoksa uygulama yerel kayıtlarla çalışmaya devam eder. -->
     <script defer src="vendor/supabase-js-2.45.4.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-    <script defer src="config.js?v=20261231a"></script>
-    <script defer src="cloud-core.js?v=20261231a"></script>
-    <script defer src="cloud-admin.js?v=20261231a"></script>
-    <script defer src="son-dakika.js?v=20261231a"></script>
+    <script defer src="config.js?v=20261231b"></script>
+    <script defer src="cloud-core.js?v=20261231b"></script>
+    <script defer src="cloud-admin.js?v=20261231b"></script>
+    <script defer src="son-dakika.js?v=20261231b"></script>
 
     <style>
 /* Becayiş Tablosunda Tarih Sütununu Genişletme */
@@ -325,6 +325,17 @@
         .wp-tag { display: inline-flex; align-items: center; padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 600; margin: 2px;}
         .wp-tag-auto { background: #dbeafe; color: #1e40af; border: 1px solid #bfdbfe; }
         .wp-tag-manual { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
+        .wp-row-head { grid-column: 1 / -1; display:flex; align-items:center; gap:8px; font-size:0.78rem; font-weight:700; color:#0369a1; margin-top:4px; }
+        .wp-row-head::after { content:''; flex:1; border-top:1px dashed #7dd3fc; }
+        .wp-row-head small { font-weight:500; color:#64748b; }
+        .wp-head { display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:5px; cursor:grab; touch-action:none; user-select:none; -webkit-user-select:none; }
+        .wp-head .wp-grip { color:#94a3b8; font-size:0.8rem; padding:2px 4px 2px 0; }
+        .wp-head select, .wp-head i.fa-trash { cursor:pointer; }
+        .wp-row-sel { font-size:0.68rem; padding:1px 2px; border:1px solid #bae6fd; border-radius:6px; background:#f0f9ff; color:#0369a1; font-weight:600; max-width:92px; }
+        .wp-card.wp-dragging { opacity:0.35; }
+        .wp-card.wp-drop { outline:2px dashed #0ea5e9; outline-offset:2px; background:#e0f2fe !important; }
+        .wp-ghost { position:fixed; z-index:99999; pointer-events:none; opacity:0.9; box-shadow:0 10px 25px rgba(0,0,0,.25); transform:rotate(1.5deg); }
+        .wp-noout { font-size:0.65rem; color:#94a3b8; font-style:italic; margin:-2px 0 3px; }
 
         /* Toggle */
         .toggle-wrapper { display: flex; align-items: center; gap: 10px; cursor: pointer; background: #f1f5f9; padding: 8px 15px; border-radius: 20px; border: 1px solid #e2e8f0; transition: 0.3s; }
@@ -2495,6 +2506,8 @@ window.addEventListener('DOMContentLoaded', () => {
         (defs.renames && defs.renames.work || []).forEach(([from, to]) => {
             const wa = jokerConfig.workplaceAssignments;
             if (wa && hasKey(wa, from) && !hasKey(wa, to)) { wa[to] = wa[from]; delete wa[from]; }
+            const wr = jokerConfig.workplaceRows;
+            if (wr && hasKey(wr, from) && !hasKey(wr, to)) { wr[to] = wr[from]; delete wr[from]; }
             changed = true;
         });
 
@@ -2694,6 +2707,7 @@ let extraServisAssignments = {}; // { "2026-07-01": ["Ahmet Yılmaz","Ayşe Kaya
                 prevDuty: getCurrentPrevDutyValues(),
                 workplaceAssignments: clone((jokerConfig && jokerConfig.workplaceAssignments) || {}),
                 exportNotes: clone((jokerConfig && jokerConfig.exportNotes) || {}),
+                workplaceRows: clone((jokerConfig && jokerConfig.workplaceRows) || {}),
                 showServisCount: !(jokerConfig && jokerConfig.showServisCount === false)
             }
         };
@@ -3906,13 +3920,123 @@ if (actionVal === null) {
     return { auto, manual, combined };
 }
 
+    // ---- Görev yerleri: çıktı satırları ve sürükle-bırak ile yer değiştirme
+    // jokerConfig.workplaceRows = { birim: satırNo }. Kayıt yoksa eski düzen: sırayla 4'erli satırlar.
+    const WP_ROW_MAX = 5;
+    function wpUnitsList() { return (workplaceUnits || []).filter(u => u && u !== 'Joker'); }
+    function wpRowsMap() {
+        const units = wpUnitsList();
+        const st = (jokerConfig && jokerConfig.workplaceRows) || {};
+        const ok = r => Number.isInteger(r) && r > 0;
+        const out = {};
+        if (!units.some(u => ok(st[u]))) { units.forEach((u, i) => { out[u] = Math.floor(i / 4) + 1; }); return out; }
+        const cnt = {};
+        units.forEach(u => { if (ok(st[u])) { out[u] = st[u]; cnt[st[u]] = (cnt[st[u]] || 0) + 1; } });
+        units.forEach(u => {   // satırı belirlenmemiş (yeni) birimler son satıra, doluysa yeni satıra
+            if (out[u]) return;
+            let last = Math.max(0, ...Object.values(out));
+            if (!last || (cnt[last] || 0) >= 4) last++;
+            out[u] = last; cnt[last] = (cnt[last] || 0) + 1;
+        });
+        const nums = [...new Set(Object.values(out))].sort((a, b) => a - b), re = {};
+        nums.forEach((n, i) => { re[n] = i + 1; });
+        units.forEach(u => { out[u] = re[out[u]]; });
+        return out;
+    }
+    function wpOutputRows() {
+        const m = wpRowsMap(), rows = [];
+        wpUnitsList().forEach(u => { (rows[m[u] - 1] = rows[m[u] - 1] || []).push(u); });
+        return rows.filter(Boolean);
+    }
+    // Çıktıda birimin altına yazılacak kişiler (Servis'te kıdemli, 1. Joker ve konsültan önce gelir)
+    function wpExportPeople(unit) {
+        const data = getWorkplacePeople(unit);
+        if (unit !== "Servis") return data.combined;
+        const j1 = document.getElementById('joker1Select')?.value || "";
+        const konsultan = (jokerConfig.owners || {})["Konsültan"] || "";
+        const servisKidemlisi = (jokerConfig.owners || {})["Servis Kıdemlisi"] || "";
+        const list = [];
+        if (servisKidemlisi) list.push(servisKidemlisi);
+        if (j1) list.push(j1);
+        if (konsultan) list.push(konsultan);
+        data.manual.forEach(p => { if (p !== servisKidemlisi && p !== j1 && p !== konsultan && p !== "") list.push(p); });
+        return list;
+    }
+    function setWorkplaceRow(unit, row) {
+        const m = wpRowsMap();
+        if (!m[unit] || !(row > 0) || m[unit] === row) return;
+        const inRow = Object.keys(m).filter(u => u !== unit && m[u] === row).length;
+        if (inRow >= WP_ROW_MAX) { showModernAlert('Satır dolu', `Çıktının ${row}. satırında zaten ${inRow} görev yeri var (en fazla ${WP_ROW_MAX}). Önce o satırdan birini başka satıra alın ya da sürükleyip yer değiştirin.`); renderWorkplaceGrid(); return; }
+        m[unit] = row;
+        jokerConfig.workplaceRows = m;
+        saveData();
+        renderWorkplaceGrid();
+    }
+    function swapWorkplaceUnits(a, b) {
+        if (!a || !b || a === b) return;
+        const m = wpRowsMap(), ra = m[a], rb = m[b];
+        m[a] = rb; m[b] = ra;
+        jokerConfig.workplaceRows = m;
+        const order = workplaceUnits.slice(), ia = order.indexOf(a), ib = order.indexOf(b);
+        if (ia < 0 || ib < 0) return;
+        order[ia] = b; order[ib] = a;
+        workplaceUnits = order;
+        saveData();
+        renderWorkplaceGrid();
+        if (window.NobetCloud && typeof NobetCloud.wpSaveOrder === 'function') NobetCloud.wpSaveOrder(order.slice());
+    }
+    // Fare ve dokunmatik için ortak sürükleme (kart başlığından tutulur)
+    function wpBindDrag(grid) {
+        grid.querySelectorAll('.wp-card .wp-head').forEach(h => {
+            h.addEventListener('pointerdown', e => {
+                if (e.button) return;
+                if (e.target.closest('select, .fa-trash, button, input')) return;
+                const card = h.closest('.wp-card'); if (!card) return;
+                e.preventDefault();
+                try { h.setPointerCapture(e.pointerId); } catch (x) {}
+                const sx = e.clientX, sy = e.clientY, rect = card.getBoundingClientRect();
+                let ghost = null, target = null;
+                const move = ev => {
+                    if (!ghost) {
+                        if (Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 6) return;
+                        ghost = card.cloneNode(true); ghost.classList.add('wp-ghost'); ghost.style.width = rect.width + 'px';
+                        document.body.appendChild(ghost); card.classList.add('wp-dragging');
+                    }
+                    ghost.style.left = (ev.clientX - (sx - rect.left)) + 'px';
+                    ghost.style.top = (ev.clientY - (sy - rect.top)) + 'px';
+                    const el = document.elementFromPoint(ev.clientX, ev.clientY);
+                    const t = el && el.closest ? el.closest('#workplaceGrid .wp-card') : null;
+                    if (target && target !== t) target.classList.remove('wp-drop');
+                    target = (t && t !== card) ? t : null;
+                    if (target) target.classList.add('wp-drop');
+                    const gr = grid.getBoundingClientRect();
+                    if (ev.clientY < gr.top + 30) grid.scrollTop -= 14; else if (ev.clientY > gr.bottom - 30) grid.scrollTop += 14;
+                };
+                const up = () => {
+                    h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up);
+                    if (ghost) ghost.remove();
+                    card.classList.remove('wp-dragging');
+                    if (target) { target.classList.remove('wp-drop'); swapWorkplaceUnits(card.getAttribute('data-wp-unit'), target.getAttribute('data-wp-unit')); }
+                };
+                h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+            });
+        });
+    }
+
     function renderWorkplaceGrid() {
         const grid = document.getElementById('workplaceGrid');
         if(!grid) return;
         grid.innerHTML = '';
         const asisNames = docs.map(d => d.name);
+        const outRows = wpOutputRows();
+        const rowCount = outRows.length;
 
-        workplaceUnits.forEach(unit => {
+        outRows.forEach((rowUnits, ri) => {
+        const head = document.createElement('div');
+        head.className = 'wp-row-head';
+        head.innerHTML = `<span><i class="fas fa-file-export"></i> Çıktıda ${ri + 1}. satır</span><small>${rowUnits.length} görev yeri</small>`;
+        grid.appendChild(head);
+        rowUnits.forEach(unit => {
             const safeId = 'wp_sel_' + unit.replace(/\s+/g, '_');
             const data = getWorkplacePeople(unit);
             
@@ -3927,6 +4051,8 @@ if (actionVal === null) {
             const opts = '<option value="">+ Kişi Seçin...</option>' + asisNames.map(m => `<option value="${escHtml(m)}">${escHtml(m)}</option>`).join('');
 
             const div = document.createElement('div');
+            div.className = 'wp-card';
+            div.setAttribute('data-wp-unit', unit);
             div.style.marginBottom = "10px";
             div.style.background = "#f8fafc";
             div.style.padding = "8px";
@@ -3934,11 +4060,13 @@ if (actionVal === null) {
             div.style.border = "1px solid #e2e8f0";
             
             div.innerHTML = `
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
-                    <label style="font-size:0.75rem; font-weight:700; color:#475569;">${escHtml(unit)}</label>
+                <div class="wp-head" title="Tutup başka bir görev yerinin üstüne bırakın: ikisi yer değiştirir">
+                    <label style="font-size:0.75rem; font-weight:700; color:#475569; cursor:inherit; flex:1; min-width:0;"><i class="fas fa-grip-vertical wp-grip"></i>${escHtml(unit)}</label>
+                    <select class="wp-row-sel" title="Çıktıda kaçıncı satırda olacağı" aria-label="${escHtml(unit)} çıktı satırı" onchange="setWorkplaceRow('${jsq(unit)}', +this.value)">${Array.from({length: rowCount + 1}, (_, k) => `<option value="${k + 1}"${k === ri ? ' selected' : ''}>${k === rowCount ? 'Yeni satır' : (k + 1) + '. satır'}</option>`).join('')}</select>
                     ${(!["Servis", "Yoğun Bakım", "Joker", "Servis Kıdemlisi", "Konsültan", "Yoğun Bakım 1", "Yoğun Bakım 2"].includes(unit) && !specialUnits.includes(unit)) ? 
                       `<i class="fas fa-trash" style="color:#ef4444; font-size:0.7rem; cursor:pointer;" onclick="deleteWorkplaceUnit('${jsq(unit)}')"></i>` : ''}
                 </div>
+                ${wpExportPeople(unit).length ? '' : '<div class="wp-noout">Kimse yok · çıktıda görünmez</div>'}
                 <div style="display:flex; flex-wrap:wrap; gap:5px; margin-bottom:5px; min-height:24px;">
                     ${tagsHtml}
                 </div>
@@ -3948,6 +4076,8 @@ if (actionVal === null) {
             `;
             grid.appendChild(div);
         });
+        });
+        wpBindDrag(grid);
 
         // Servis görev yerindeki değişiklikler aday listesini, düğme sayısını ve kritik günleri anında yeniler.
         guncelleServisAktifAsistanListesi();
@@ -8130,11 +8260,7 @@ function getWorkplacesPdfDocDefinition() {
     const konsultan = jokerConfig.owners["Konsültan"] || "";
     const servisKidemlisi = jokerConfig.owners["Servis Kıdemlisi"] || "";
 
-    const rowsDefinition = [];
-    const chunkSize = 4;
-    for (let i = 0; i < workplaceUnits.length; i += chunkSize) {
-        rowsDefinition.push(workplaceUnits.slice(i, i + chunkSize));
-    }
+    const rowsDefinition = wpOutputRows();   // 3. Çalışma Yerleri'nde belirlenen çıktı satırları
 
     let content = [
         { text: 'SELÇUK ÜNİVERSİTESİ TIP FAKÜLTESİ NÖROLOJİ AD.', fontSize: 14, bold: true, alignment: 'center' },
@@ -8148,22 +8274,7 @@ function getWorkplacesPdfDocDefinition() {
         let namesRow = [];
         
         rowUnits.forEach(unit => {
-            let peopleList = [];
-            const data = getWorkplacePeople(unit);
-
-            if (unit === "Servis") {
-                if (servisKidemlisi) peopleList.push(servisKidemlisi);
-                if (j1) peopleList.push(j1);
-                if (konsultan) peopleList.push(konsultan);
-                
-                data.manual.forEach(p => {
-                    if (p !== servisKidemlisi && p !== j1 && p !== konsultan && p !== "") {
-                        peopleList.push(p);
-                    }
-                });
-            } else {
-                peopleList = data.combined;
-            }
+            const peopleList = wpExportPeople(unit);
 
             if (peopleList.length > 0) {
                 headerRow.push({ 
