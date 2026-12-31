@@ -18,10 +18,10 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
     <!-- Supabase (merkezi tanımlar + Asistan İstek Mesajları). Bağlantı yoksa uygulama yerel kayıtlarla çalışmaya devam eder. -->
     <script defer src="vendor/supabase-js-2.45.4.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
-    <script defer src="config.js?v=20261231b"></script>
-    <script defer src="cloud-core.js?v=20261231b"></script>
-    <script defer src="cloud-admin.js?v=20261231b"></script>
-    <script defer src="son-dakika.js?v=20261231b"></script>
+    <script defer src="config.js?v=20261231c"></script>
+    <script defer src="cloud-core.js?v=20261231c"></script>
+    <script defer src="cloud-admin.js?v=20261231c"></script>
+    <script defer src="son-dakika.js?v=20261231c"></script>
 
     <style>
 /* Becayiş Tablosunda Tarih Sütununu Genişletme */
@@ -3916,9 +3916,21 @@ if (actionVal === null) {
     let combined = [];
     auto.forEach(p => { if (p && !combined.includes(p)) combined.push(p); });
     manual.forEach(p => { if (p && !combined.includes(p)) combined.push(p); });
+    if (unit === "Servis") { auto = nbSortBySeniority(auto); manual = nbSortBySeniority(manual); combined = nbSortBySeniority(combined); }
     
     return { auto, manual, combined };
 }
+
+    // Servis asistanlarının yazılış sırası: Admin Paneli'ndeki kıdem sırası (üstten alta), eş kıdemde ada göre.
+    // Kıdem listesinde olmayanlar sona, ada göre. Yalnızca isimlerin sıralamasını etkiler.
+    function nbSortBySeniority(names) {
+        const lv = n => { try { const v = window.__nobetSeniorityLevel ? window.__nobetSeniorityLevel(n) : null; return Number.isFinite(v) ? v : Infinity; } catch (e) { return Infinity; } };
+        return (names || []).slice().sort((a, b) => {
+            const la = lv(a), lb = lv(b);
+            if (la !== lb) return la < lb ? -1 : 1;
+            return String(a).localeCompare(String(b), 'tr', { sensitivity: 'base' });
+        });
+    }
 
     // ---- Görev yerleri: çıktı satırları ve sürükle-bırak ile yer değiştirme
     // jokerConfig.workplaceRows = { birim: satırNo }. Kayıt yoksa eski düzen: sırayla 4'erli satırlar.
@@ -3948,19 +3960,10 @@ if (actionVal === null) {
         wpUnitsList().forEach(u => { (rows[m[u] - 1] = rows[m[u] - 1] || []).push(u); });
         return rows.filter(Boolean);
     }
-    // Çıktıda birimin altına yazılacak kişiler (Servis'te kıdemli, 1. Joker ve konsültan önce gelir)
+    // Çıktıda birimin altına yazılacak kişiler
     function wpExportPeople(unit) {
-        const data = getWorkplacePeople(unit);
-        if (unit !== "Servis") return data.combined;
-        const j1 = document.getElementById('joker1Select')?.value || "";
-        const konsultan = (jokerConfig.owners || {})["Konsültan"] || "";
-        const servisKidemlisi = (jokerConfig.owners || {})["Servis Kıdemlisi"] || "";
-        const list = [];
-        if (servisKidemlisi) list.push(servisKidemlisi);
-        if (j1) list.push(j1);
-        if (konsultan) list.push(konsultan);
-        data.manual.forEach(p => { if (p !== servisKidemlisi && p !== j1 && p !== konsultan && p !== "") list.push(p); });
-        return list;
+        // Servis dahil hepsi getWorkplacePeople'dan; Servis listesi kıdem sırasıyla gelir
+        return (getWorkplacePeople(unit).combined || []).filter(Boolean);
     }
     function setWorkplaceRow(unit, row) {
         const m = wpRowsMap();
@@ -4041,11 +4044,13 @@ if (actionVal === null) {
             const data = getWorkplacePeople(unit);
             
             let tagsHtml = '';
-            data.auto.forEach(p => {
+            // Kişiler birimin sırasıyla yazılır (Servis'te kıdem sırası); otomatik eklenenler kilitli görünür
+            data.combined.forEach(p => {
+                if (!data.auto.includes(p)) {
+                    tagsHtml += `<div class="wp-tag wp-tag-manual">${escHtml(p)} <i class="fas fa-times" style="cursor:pointer; margin-left:5px; color:#ef4444" onclick="removeManualWorkplace('${jsq(unit)}', '${jsq(p)}')"></i></div>`;
+                    return;
+                }
                 tagsHtml += `<div class="wp-tag wp-tag-auto" title="Özellikli birim sorumlusu; otomatik eklenir, buradan çıkarılamaz"><i class="fas fa-lock" style="font-size:0.6rem; margin-right:4px; opacity:0.7"></i>${escHtml(p)}</div>`;
-            });
-            data.manual.forEach(p => {
-                tagsHtml += `<div class="wp-tag wp-tag-manual">${escHtml(p)} <i class="fas fa-times" style="cursor:pointer; margin-left:5px; color:#ef4444" onclick="removeManualWorkplace('${jsq(unit)}', '${jsq(p)}')"></i></div>`;
             });
 
             const opts = '<option value="">+ Kişi Seçin...</option>' + asisNames.map(m => `<option value="${escHtml(m)}">${escHtml(m)}</option>`).join('');
@@ -6557,7 +6562,7 @@ function getServisAktifAdaylari() {
         if (name && !result.includes(name)) result.push(name);
     });
 
-    return result.filter(name => docs.some(d => d.name === name));
+    return nbSortBySeniority(result.filter(name => docs.some(d => d.name === name)));
 }
 
 function isServisAktifIzinli(name, tarihStr) {
@@ -6797,7 +6802,7 @@ function renderGunlukServisListesi() {
     const aktifSet = new Set(aktifListe);
 
     const gorunenler = [];
-    [...getServisAktifAdaylari(), ...(gunlukServisEkstraMap[tarihTR] || []), ...aktifListe].forEach(n => {
+    nbSortBySeniority([...getServisAktifAdaylari(), ...(gunlukServisEkstraMap[tarihTR] || []), ...aktifListe]).forEach(n => {
         if (n && !gorunenler.includes(n)) gorunenler.push(n);
     });
 

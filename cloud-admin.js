@@ -369,6 +369,7 @@
       S.lastFetch = Date.now();
       cacheWrite(minimalCache(d));
       applyDefinitions(d);
+      senRefresh();
       syncRosterFromCloud(d);
       archiveAppSoon(); // açılışta mevcut ayın listeleri de Eski Nöbet Kayıtları'na alınır
       syncRulesFromCloud(d);
@@ -4462,8 +4463,26 @@
     }
     S.defs.seniority = value; S.defs.seniority_row = r.data[0];
     pulse(); if (isPanelOpen()) renderPanel();
+    senRefresh();
     return true;
   }
+  // Program (index.html) için kıdem basamağı: Servis asistanlarının yazılış sırası buna göre (eş kıdem = aynı basamak).
+  // Son bilinen hâli bu cihazda saklanır; yönetici girişi yokken de aynı sıra kullanılır.
+  var SEN_CACHE = 'nobetSeniorityLevels_v1', senLevels = null;
+  function senRefresh() {
+    if (!S.defs || !(S.defs.assistants || []).length) return;
+    var lv = {};
+    try { var st = seniorityState(); Object.keys(st.level).forEach(function (k) { lv[k] = st.level[k]; }); } catch (e) { return; }
+    var js = JSON.stringify(lv), old = JSON.stringify(senLevels || {});
+    senLevels = lv;
+    try { localStorage.setItem(SEN_CACHE, js); } catch (e) {}
+    if (js !== old) { try { if (typeof window.renderWorkplaceGrid === 'function') window.renderWorkplaceGrid(); } catch (e) {} }
+  }
+  window.__nobetSeniorityLevel = function (name) {
+    if (!senLevels) { try { senLevels = JSON.parse(localStorage.getItem(SEN_CACHE) || 'null'); } catch (e) { senLevels = null; } }
+    var v = senLevels ? senLevels[lc(name)] : null;
+    return typeof v === 'number' ? v : null;
+  };
   function seniorityMove(name, dir) {
     var st = seniorityState(), i = st.order.indexOf(name), j = i + dir;
     if (i < 0 || j < 0 || j >= st.order.length) return;
