@@ -135,7 +135,10 @@
         if (!w) await cloudInsertName('work_places', name);
         else if (!w.is_active && !w.system_key) await c.from('work_places').update({ is_active: true }).eq('id', w.id);
       } else if (op === 'rename') {
-        if (!mirrorsToWork(extra) || workByName(extra)) return;
+        if (!mirrorsToWork(extra)) return;
+        // Yalnızca harf büyüklüğü değişiyorsa (Emg → EMG) aynı kayıt bulunur; o da yeniden adlandırılır
+        var t = workByName(extra);
+        if (t && (!w || t.id !== w.id)) return;
         if (w && !w.system_key && mirrorsToWork(name)) await c.from('work_places').update({ name: extra }).eq('id', w.id);
         else await cloudInsertName('work_places', extra);
       } else if (op === 'delete') {
@@ -151,10 +154,18 @@
   async function ensureMirroredWork() {
     if (!S.isAdmin || !S.defs || S._mirroring) return;
     var missing = (S.defs.special_units || []).filter(function (u) { return u.is_active && mirrorsToWork(u.name) && !workByName(u.name); });
-    if (!missing.length) return;
+    // Adı yalnızca harf büyüklüğüyle ayrışmış eş görev yerleri (ör. özellikli birim "EMG", görev yeri "Emg") özellikli birimin adına getirilir
+    var recase = (S.defs.special_units || []).map(function (u) {
+      var w = u.is_active && mirrorsToWork(u.name) ? workByName(u.name) : null;
+      return (w && !w.system_key && w.name !== u.name) ? { w: w, name: u.name } : null;
+    }).filter(Boolean);
+    if (!missing.length && !recase.length) return;
     S._mirroring = true;
     var added = 0;
     try {
+      for (var k = 0; k < recase.length; k++) {
+        try { var rr = await C.getClient().from('work_places').update({ name: recase[k].name }).eq('id', recase[k].w.id); if (!rr.error) added++; else console.warn('Görev yeri adı eşitlenemedi:', rr.error); } catch (e) { console.warn('Görev yeri adı eşitlenemedi:', e); }
+      }
       for (var i = 0; i < missing.length; i++) { try { if ((await cloudInsertName('work_places', missing[i].name)) === 'added') added++; } catch (e) { console.warn('Görev yeri eklenemedi:', missing[i].name, e); } }
     } finally { S._mirroring = false; }
     if (added) fetchDefinitions();
